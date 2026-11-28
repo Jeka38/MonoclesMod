@@ -49,6 +49,7 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
     private final long maxUploadSize;
     private final boolean isVideoMessage;
     private final long originalFileSize;
+    private final String captionBody;
     private int currentProgress = -1;
     public static String[] isCompressingVideo = new String[]{null,"0"};
 
@@ -62,6 +63,8 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
         this.maxUploadSize = maxUploadSize;
         mimeType = MimeUtils.guessMimeTypeFromUriAndMime(mXmppConnectionService, uri, type);
         this.originalFileSize = FileBackend.getFileSize(mXmppConnectionService, uri);
+        final Message caption = conversation == null ? null : conversation.getCaption();
+        this.captionBody = caption == null ? null : caption.getRawBody();
         this.isVideoMessage = !getFileBackend().useFileAsIs(uri)
                 && (mimeType != null && mimeType.startsWith("video/"))
                 && originalFileSize > Config.VIDEO_FAST_UPLOAD_SIZE
@@ -77,6 +80,7 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
         if ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) {
             message.getFileParams().url = uri.toString();
             message.getFileParams().setMediaType(mimeType);
+            applyCaption();
             final int encryption = message.getEncryption();
             mXmppConnectionService.getHttpConnectionManager().createNewDownloadConnection(message, false, (file) -> {
                 message.setEncryption(encryption);
@@ -86,6 +90,7 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
         } else if (path != null && !FileBackend.isPathBlacklisted(path)) {
             message.setRelativeFilePath(path);
             mXmppConnectionService.getFileBackend().updateFileParams(message);
+            applyCaption();
             if (message.getEncryption() == Message.ENCRYPTION_DECRYPTED) {
                 mXmppConnectionService.getPgpEngine().encrypt(message, callback);
             } else {
@@ -96,6 +101,7 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
             try {
                 mXmppConnectionService.getFileBackend().copyFileToPrivateStorage(message, uri, type);
                 mXmppConnectionService.getFileBackend().updateFileParams(message);
+                applyCaption();
                 if (message.getEncryption() == Message.ENCRYPTION_DECRYPTED) {
                     final PgpEngine pgpEngine = mXmppConnectionService.getPgpEngine();
                     if (pgpEngine != null) {
@@ -240,6 +246,7 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
             }
         }
         mXmppConnectionService.getFileBackend().updateFileParams(message);
+        applyCaption();
         if (message.getEncryption() == Message.ENCRYPTION_DECRYPTED) {
             mXmppConnectionService.getPgpEngine().encrypt(message, callback);
         } else {
@@ -274,6 +281,24 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
             }
         } else {
             processAsFile();
+        }
+    }
+
+    private void applyCaption() {
+        final String body = captionBody;
+        if (body != null && !body.trim().isEmpty()) {
+            message.setBody(body);
+            final Message.FileParams params = message.getFileParams();
+            if (params != null) {
+                params.setDescription(body.trim());
+                message.setFileParams(params);
+            }
+        }
+        if (conversation != null) {
+            final Message caption = conversation.getCaption();
+            if (caption != null && body != null && body.equals(caption.getRawBody())) {
+                conversation.setCaption(null);
+            }
         }
     }
 

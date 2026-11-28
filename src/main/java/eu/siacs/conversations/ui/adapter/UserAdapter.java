@@ -38,9 +38,26 @@ import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.xmpp.Jid;
 import android.preference.PreferenceManager;
 
-public class UserAdapter extends ListAdapter<MucOptions.User, UserAdapter.ViewHolder> implements View.OnCreateContextMenuListener {
+public class UserAdapter extends ListAdapter<Object, RecyclerView.ViewHolder> implements View.OnCreateContextMenuListener {
 
-    static final DiffUtil.ItemCallback<MucOptions.User> DIFF = new DiffUtil.ItemCallback<MucOptions.User>() {
+    private static final int TYPE_USER = 0;
+    private static final int TYPE_HEADER = 1;
+
+    public static class SectionHeader {
+        public final String key;
+        public final int labelResId;
+        public final int count;
+        public boolean collapsed;
+
+        public SectionHeader(String key, int labelResId, int count, boolean collapsed) {
+            this.key = key;
+            this.labelResId = labelResId;
+            this.count = count;
+            this.collapsed = collapsed;
+        }
+    }
+
+    public static final DiffUtil.ItemCallback<MucOptions.User> USER_DIFF = new DiffUtil.ItemCallback<MucOptions.User>() {
         @Override
         public boolean areItemsTheSame(@NonNull MucOptions.User a, @NonNull MucOptions.User b) {
             final Jid fullA = a.getFullJid();
@@ -61,18 +78,74 @@ public class UserAdapter extends ListAdapter<MucOptions.User, UserAdapter.ViewHo
             return a.equals(b);
         }
     };
+
+    static final DiffUtil.ItemCallback<Object> DIFF = new DiffUtil.ItemCallback<Object>() {
+        @Override
+        public boolean areItemsTheSame(@NonNull Object a, @NonNull Object b) {
+            if (a instanceof SectionHeader && b instanceof SectionHeader) {
+                return ((SectionHeader) a).key.equals(((SectionHeader) b).key);
+            }
+            if (a instanceof MucOptions.User && b instanceof MucOptions.User) {
+                final MucOptions.User ua = (MucOptions.User) a;
+                final MucOptions.User ub = (MucOptions.User) b;
+                final Jid fullA = ua.getFullJid();
+                final Jid fullB = ub.getFullJid();
+                final Jid realA = ua.getRealJid();
+                final Jid realB = ub.getRealJid();
+                if (fullA != null && fullB != null) {
+                    return fullA.equals(fullB);
+                } else if (realA != null && realB != null) {
+                    return realA.equals(realB);
+                } else {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public boolean areContentsTheSame(@NonNull Object a, @NonNull Object b) {
+            if (a instanceof SectionHeader && b instanceof SectionHeader) {
+                final SectionHeader ha = (SectionHeader) a;
+                final SectionHeader hb = (SectionHeader) b;
+                return ha.key.equals(hb.key) && ha.labelResId == hb.labelResId && ha.count == hb.count && ha.collapsed == hb.collapsed;
+            }
+            if (a instanceof MucOptions.User && b instanceof MucOptions.User) {
+                return a.equals(b);
+            }
+            return false;
+        }
+    };
     private final boolean advancedMode;
     private MucOptions.User selectedUser = null;
+    private OnSectionHeaderClickListener onSectionHeaderClickListener = null;
+
+    public interface OnSectionHeaderClickListener {
+        void onSectionHeaderClicked(String key);
+    }
+
+    public void setOnSectionHeaderClickListener(OnSectionHeaderClickListener listener) {
+        this.onSectionHeaderClickListener = listener;
+    }
 
     public UserAdapter(final boolean advancedMode) {
         super(DIFF);
         this.advancedMode = advancedMode;
     }
 
+    @Override
+    public int getItemViewType(int position) {
+        return getItem(position) instanceof SectionHeader ? TYPE_HEADER : TYPE_USER;
+    }
+
     @NonNull
     @Override
-    public ViewHolder onCreateViewHolder(@NonNull ViewGroup viewGroup, int position) {
-        return new ViewHolder(DataBindingUtil.inflate(LayoutInflater.from(viewGroup.getContext()), R.layout.contact_user, viewGroup, false));
+    public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup viewGroup, int viewType) {
+        final LayoutInflater inflater = LayoutInflater.from(viewGroup.getContext());
+        if (viewType == TYPE_HEADER) {
+            return new HeaderViewHolder(inflater.inflate(R.layout.muc_user_header, viewGroup, false));
+        }
+        return new ViewHolder(DataBindingUtil.inflate(inflater, R.layout.contact_user, viewGroup, false));
     }
 
     private boolean isAffiliationList = false;
@@ -85,8 +158,30 @@ public class UserAdapter extends ListAdapter<MucOptions.User, UserAdapter.ViewHo
     }
 
     @Override
-    public void onBindViewHolder(@NonNull ViewHolder viewHolder, int position) {
-        final MucOptions.User user = getItem(position);
+    public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+        final Object item = getItem(position);
+        if (holder instanceof HeaderViewHolder && item instanceof SectionHeader) {
+            bindHeader((HeaderViewHolder) holder, (SectionHeader) item);
+            return;
+        }
+        if (holder instanceof ViewHolder && item instanceof MucOptions.User) {
+            bindUser((ViewHolder) holder, (MucOptions.User) item);
+        }
+    }
+
+    private void bindHeader(HeaderViewHolder holder, SectionHeader header) {
+        final Context context = holder.itemView.getContext();
+        final String label = context.getString(header.labelResId);
+        holder.title.setText(label + " (" + header.count + ")");
+        holder.indicator.setImageResource(header.collapsed ? R.drawable.ic_expand_more_black_24dp : R.drawable.ic_expand_less_black_24dp);
+        holder.itemView.setOnClickListener(v -> {
+            if (onSectionHeaderClickListener != null) {
+                onSectionHeaderClickListener.onSectionHeaderClicked(header.key);
+            }
+        });
+    }
+
+    private void bindUser(ViewHolder viewHolder, MucOptions.User user) {
         AvatarWorkerTask.loadAvatar(user, viewHolder.binding.contactPhoto, R.dimen.avatar_on_details_screen_size);
         viewHolder.binding.getRoot().setOnClickListener(v -> {
             final XmppActivity activity = XmppActivity.find(v);
@@ -149,15 +244,6 @@ public class UserAdapter extends ListAdapter<MucOptions.User, UserAdapter.ViewHo
 
         viewHolder.binding.tags.setVisibility(View.VISIBLE);
         viewHolder.binding.tags.removeAllViewsInLayout();
-        for (MucOptions.Hat hat : user.getPseudoHats(viewHolder.binding.getRoot().getContext())) {
-            TextView tv = (TextView) LayoutInflater.from(viewHolder.binding.getRoot().getContext()).inflate(R.layout.list_item_tag, viewHolder.binding.tags, false);
-            tv.setText(hat.toString());
-            Drawable unwrappedDrawable = AppCompatResources.getDrawable(tv.getContext(), R.drawable.rounded_tag);
-            Drawable wrappedDrawable = DrawableCompat.wrap(unwrappedDrawable);
-            DrawableCompat.setTint(wrappedDrawable, hat.getColor());
-            tv.setBackgroundResource(R.drawable.rounded_tag);
-            viewHolder.binding.tags.addView(tv);
-        }
         for (MucOptions.Hat hat : user.getHats()) {
             TextView tv = (TextView) LayoutInflater.from(viewHolder.binding.getRoot().getContext()).inflate(R.layout.list_item_tag, viewHolder.binding.tags, false);
             tv.setText(hat.toString());
@@ -206,7 +292,18 @@ public class UserAdapter extends ListAdapter<MucOptions.User, UserAdapter.ViewHo
         MucDetailsContextMenuHelper.onCreateContextMenu(menu, v, isAffiliationList);
     }
 
-    protected class ViewHolder extends RecyclerView.ViewHolder {
+    protected static class HeaderViewHolder extends RecyclerView.ViewHolder {
+        public final TextView title;
+        public final android.widget.ImageView indicator;
+
+        private HeaderViewHolder(View itemView) {
+            super(itemView);
+            this.title = itemView.findViewById(R.id.header_text);
+            this.indicator = itemView.findViewById(R.id.header_indicator);
+        }
+    }
+
+    protected static class ViewHolder extends RecyclerView.ViewHolder {
 
         public final ContactUserBinding binding;
 

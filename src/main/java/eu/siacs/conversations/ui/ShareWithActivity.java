@@ -143,10 +143,14 @@ public class ShareWithActivity extends XmppActivity implements XmppConnectionSer
             if (data != null && "geo".equals(data.getScheme())) {
                 this.share.uris.clear();
                 this.share.uris.add(data);
+                this.share.text = text;
+                this.share.asQuote = asQuote;
             } else if (type != null && uri != null) {
                 this.share.uris.clear();
                 this.share.uris.add(uri);
                 this.share.type = type;
+                this.share.text = text;
+                this.share.asQuote = asQuote;
             } else {
                 this.share.text = text;
                 this.share.asQuote = asQuote;
@@ -154,6 +158,8 @@ public class ShareWithActivity extends XmppActivity implements XmppConnectionSer
         } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
             final ArrayList<Uri> uris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
             this.share.uris = uris == null ? new ArrayList<>() : uris;
+            this.share.text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            this.share.asQuote = intent.getBooleanExtra(ConversationsActivity.EXTRA_AS_QUOTE, false);
         }
         if (xmppConnectionServiceBound) {
             xmppConnectionService.populateWithOrderedConversations(mConversations, this.share.uris.size() == 0, false);
@@ -201,6 +207,10 @@ public class ShareWithActivity extends XmppActivity implements XmppConnectionSer
             intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             if (share.type != null) {
                 intent.putExtra(ConversationsActivity.EXTRA_TYPE, share.type);
+            }
+            if (share.text != null) {
+                intent.putExtra(Intent.EXTRA_TEXT, share.text);
+                intent.putExtra(ConversationsActivity.EXTRA_AS_QUOTE, share.asQuote);
             }
         } else if (share.text != null) {
             intent.setAction(ConversationsActivity.ACTION_VIEW_CONVERSATION);

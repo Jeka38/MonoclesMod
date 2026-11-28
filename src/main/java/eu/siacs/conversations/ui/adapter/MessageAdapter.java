@@ -2009,11 +2009,15 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             final String description = mShowHttpUploadDescription && message.isFileOrImage()
                     ? message.getFileParams().getDescription()
                     : null;
-            if (description == null || description.trim().isEmpty()) {
-                viewHolder.fileDescription.setVisibility(GONE);
-            } else {
+            final String body = message.getBody() == null ? "" : message.getBody().trim();
+            final boolean showDescription = description != null
+                    && !description.trim().isEmpty()
+                    && !description.trim().equals(body);
+            if (showDescription) {
                 viewHolder.fileDescription.setVisibility(View.VISIBLE);
                 viewHolder.fileDescription.setText(description.trim());
+            } else {
+                viewHolder.fileDescription.setVisibility(GONE);
             }
         }
         final Message boundMessage = message;

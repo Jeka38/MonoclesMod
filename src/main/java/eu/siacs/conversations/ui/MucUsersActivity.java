@@ -22,13 +22,14 @@ import androidx.databinding.DataBindingUtil;
 
 import com.google.android.material.tabs.TabLayout;
 import com.google.common.collect.Collections2;
-import com.google.common.collect.Lists;
 import com.google.common.collect.Ordering;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import eu.siacs.conversations.R;
 import eu.siacs.conversations.databinding.ActivityMucUsersBinding;
@@ -55,6 +56,7 @@ public class MucUsersActivity extends XmppActivity implements XmppConnectionServ
     private EditText mSearchEditText;
 
     private ArrayList<MucOptions.User> allUsers = new ArrayList<>();
+    private final Set<String> collapsedSections = new HashSet<>();
 
     private enum Tab {
         OCCUPANTS(R.string.participants),
@@ -127,21 +129,56 @@ public class MucUsersActivity extends XmppActivity implements XmppConnectionServ
                 break;
         }
 
-        if (TextUtils.isEmpty(search)) {
-            userAdapter.submitList(Ordering.natural().immutableSortedCopy(filteredUsers));
-        } else {
+        final boolean searching = !TextUtils.isEmpty(search);
+        if (searching) {
             final String needle = search.toLowerCase(Locale.getDefault());
-            userAdapter.submitList(
-                    Ordering.natural()
-                            .immutableSortedCopy(
-                                    Collections2.filter(
-                                            filteredUsers,
-                                            user -> {
-                                                final String name = user.getName();
-                                                final Contact contact = user.getContact();
-                                                return (name != null && name.toLowerCase(Locale.getDefault()).contains(needle))
-                                                        || (contact != null && contact.getDisplayName().toLowerCase(Locale.getDefault()).contains(needle));
-                                            })));
+            filteredUsers = new ArrayList<>(Collections2.filter(filteredUsers, user -> {
+                final String name = user.getName();
+                final Contact contact = user.getContact();
+                final String nick = user.getNick();
+                return (name != null && name.toLowerCase(Locale.getDefault()).contains(needle))
+                        || (nick != null && nick.toLowerCase(Locale.getDefault()).contains(needle))
+                        || (contact != null && contact.getDisplayName().toLowerCase(Locale.getDefault()).contains(needle));
+            }));
+        }
+
+        final List<MucOptions.User> sorted = Ordering.natural().immutableSortedCopy(filteredUsers);
+        final List<Object> items = new ArrayList<>();
+        if (mSelectedTab == Tab.OCCUPANTS) {
+            final List<MucOptions.User> owners = new ArrayList<>();
+            final List<MucOptions.User> admins = new ArrayList<>();
+            final List<MucOptions.User> members = new ArrayList<>();
+            final List<MucOptions.User> others = new ArrayList<>();
+            for (MucOptions.User user : sorted) {
+                final MucOptions.Affiliation affiliation = user.getAffiliation();
+                if (affiliation == MucOptions.Affiliation.OWNER) {
+                    owners.add(user);
+                } else if (affiliation == MucOptions.Affiliation.ADMIN) {
+                    admins.add(user);
+                } else if (affiliation == MucOptions.Affiliation.MEMBER) {
+                    members.add(user);
+                } else {
+                    others.add(user);
+                }
+            }
+            addSection(items, "owners", R.string.owner, owners, searching);
+            addSection(items, "admins", R.string.admin, admins, searching);
+            addSection(items, "members", R.string.member, members, searching);
+            addSection(items, "others", R.string.participant, others, searching);
+        } else {
+            items.addAll(sorted);
+        }
+        userAdapter.submitList(items);
+    }
+
+    private void addSection(List<Object> items, String key, int labelResId, List<MucOptions.User> users, boolean searching) {
+        if (users.isEmpty()) {
+            return;
+        }
+        final boolean collapsed = !searching && collapsedSections.contains(key);
+        items.add(new UserAdapter.SectionHeader(key, labelResId, users.size(), collapsed));
+        if (!collapsed) {
+            items.addAll(users);
         }
     }
 
@@ -172,6 +209,14 @@ public class MucUsersActivity extends XmppActivity implements XmppConnectionServ
         configureActionBar(getSupportActionBar(), true);
         setTitle(R.string.group_chat_members);
         this.userAdapter = new UserAdapter(getPreferences().getBoolean("advanced_muc_mode", false));
+        this.userAdapter.setOnSectionHeaderClickListener(key -> {
+            if (collapsedSections.contains(key)) {
+                collapsedSections.remove(key);
+            } else {
+                collapsedSections.add(key);
+            }
+            loadAndSubmitUsers();
+        });
         binding.list.setAdapter(this.userAdapter);
 
         if (mManageMode) {

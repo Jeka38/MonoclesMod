@@ -847,10 +847,7 @@ public class XmppConnectionService extends Service {
             message.setEncryption(conversation.getNextEncryption());
         }
 
-        if (conversation.getCaption() != null) {
-            message.appendBody(conversation.getCaption().getBody() + " ");
-            message.setEncryption(conversation.getNextEncryption());
-        }
+        // caption is applied by AttachFileToConversationRunnable after file params are known
         if (conversation.getNextEncryption() == Message.ENCRYPTION_PGP) {
             message.setEncryption(Message.ENCRYPTION_DECRYPTED);
         }
@@ -899,10 +896,7 @@ public class XmppConnectionService extends Service {
             message.setEncryption(conversation.getNextEncryption());
         }
 
-        if (conversation.getCaption() != null) {
-            message.appendBody(conversation.getCaption().getBody() + " ");
-            message.setEncryption(conversation.getNextEncryption());
-        }
+        // caption is applied by AttachFileToConversationRunnable after file params are known
         if (conversation.getNextEncryption() == Message.ENCRYPTION_PGP) {
             message.setEncryption(Message.ENCRYPTION_DECRYPTED);
         }
@@ -924,6 +918,7 @@ public class XmppConnectionService extends Service {
                 callback.error(e.getResId(), message);
                 return;
             }
+            applyFileCaption(conversation, message);
             if (conversation.getNextEncryption() == Message.ENCRYPTION_PGP) {
                 final PgpEngine pgpEngine = getPgpEngine();
                 if (pgpEngine != null) {
@@ -936,6 +931,23 @@ public class XmppConnectionService extends Service {
                 callback.success(message);
             }
         });
+    }
+
+    private void applyFileCaption(final Conversation conversation, final Message message) {
+        final Message caption = conversation == null ? null : conversation.getCaption();
+        if (caption == null) {
+            return;
+        }
+        final String body = caption.getRawBody();
+        if (body != null && !body.trim().isEmpty()) {
+            message.setBody(body);
+            final Message.FileParams params = message.getFileParams();
+            if (params != null) {
+                params.setDescription(body.trim());
+                message.setFileParams(params);
+            }
+        }
+        conversation.setCaption(null);
     }
 
     public Conversation find(Bookmark bookmark) {

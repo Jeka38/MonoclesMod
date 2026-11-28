@@ -1483,7 +1483,6 @@ public class ConversationFragment extends XmppFragment
                     conversation.setCaption(captionMessage);
                     commitAttachments();
                     binding.textinput.setText("");
-                    conversation.setCaption(null);
                     return;
                 }
             } else {
@@ -1493,7 +1492,6 @@ public class ConversationFragment extends XmppFragment
                     conversation.setCaption(message);
                     commitAttachments(); // Отправляем вложения с caption
                     binding.textinput.setText(""); // Очищаем поле ввода
-                    conversation.setCaption(null); // Очищаем caption после отправки
                     return;
                 }
                 message.setBody(hasSubject && body.length() == 0 ? null : body);
@@ -1733,9 +1731,23 @@ public class ConversationFragment extends XmppFragment
         if (trustKeysIfNeeded(conversation, REQUEST_TRUST_KEYS_ATTACHMENTS)) {
             return;
         }
+        final String captionBody = conversation == null || conversation.getCaption() == null
+                ? null
+                : conversation.getCaption().getRawBody();
+        final int attachmentCount = attachments.size();
+        final int[] index = {0};
         final PresenceSelector.OnPresenceSelected callback = () -> {
             for (Iterator<Attachment> i = attachments.iterator(); i.hasNext(); i.remove()) {
                 final Attachment attachment = i.next();
+                if (conversation != null) {
+                    if (captionBody != null && index[0] == attachmentCount - 1) {
+                        final Message caption = new Message(conversation, captionBody, conversation.getNextEncryption());
+                        conversation.setCaption(caption);
+                    } else {
+                        conversation.setCaption(null);
+                    }
+                }
+                index[0]++;
                 if (attachment.getType() == Attachment.Type.LOCATION) {
                     attachLocationToConversation(conversation, attachment.getUri());
                 } else if (attachment.getType() == Attachment.Type.IMAGE) {
@@ -2034,12 +2046,12 @@ public class ConversationFragment extends XmppFragment
                         protected RecyclerView.Adapter instantiateAdapter() {
                             adapter = new UserAdapter(false) {
                                 @Override
-                                public void onBindViewHolder(UserAdapter.ViewHolder viewHolder, int position) {
-                                    super.onBindViewHolder(viewHolder, position);
-                                    final var item = getItem(position);
-                                    viewHolder.binding.getRoot().setOnClickListener(v -> {
-                                        dispatchClick(item);
-                                    });
+                                public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+                                    super.onBindViewHolder(holder, position);
+                                    final Object item = getItem(position);
+                                    if (holder instanceof UserAdapter.ViewHolder && item instanceof MucOptions.User) {
+                                        ((UserAdapter.ViewHolder) holder).binding.getRoot().setOnClickListener(v -> dispatchClick((MucOptions.User) item));
+                                    }
                                 }
                             };
                             return adapter;
@@ -2061,7 +2073,7 @@ public class ConversationFragment extends XmppFragment
                             }
                             final String needle = query.toString().toLowerCase(Locale.getDefault());
                             adapter.submitList(
-                                    Ordering.natural().immutableSortedCopy(Collections2.filter(
+                                    new java.util.ArrayList<>(Ordering.natural().immutableSortedCopy(Collections2.filter(
                                             allUsers,
                                             user -> {
                                                 if ("mods".contains(needle) && "\0role:moderator".equals(user.getOccupantId()))
@@ -2082,7 +2094,7 @@ public class ConversationFragment extends XmppFragment
                                                 return name.toLowerCase(Locale.getDefault()).contains(needle)
                                                         || contact != null
                                                         && contact.getDisplayName().toLowerCase(Locale.getDefault()).contains(needle);
-                                            })));
+                                            }))));
                         }
 
                         @Override
@@ -4945,6 +4957,7 @@ public class ConversationFragment extends XmppFragment
         this.binding.textSendButton.setContentDescription(activity.getString(R.string.send_message_to_x, conversation.getName()));
         this.binding.textinput.setKeyboardListener(null);
         this.binding.textinputSubject.setKeyboardListener(null);
+        this.conversation.setCaption(null);
         showRecordVoiceButton();
         ConversationMenuConfigurator.reloadFeatures(conversation, activity);
         final boolean participating = conversation.getMode() == Conversational.MODE_SINGLE || conversation.getMucOptions().participating();
@@ -5169,6 +5182,11 @@ public class ConversationFragment extends XmppFragment
                         Attachment.of(getActivity(), cleanedUris, type));
             }
             toggleInputMethod();
+            if (text != null && asQuote) {
+                quoteText(text, user);
+            } else if (text != null) {
+                appendText(text, doNotAppend);
+            }
             return;
         }
         if (nick != null) {

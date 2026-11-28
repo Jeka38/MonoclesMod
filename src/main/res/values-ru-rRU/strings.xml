@@ -606,7 +606,7 @@
     <string name="media_browser">Обзор медиа</string>
     <string name="media_usage">Использование памяти медиа-файлами</string>
     <string name="medium">Средний</string>
-    <string name="member">участник и зарегистрированный пользователь</string>
+    <string name="member">участник</string>
     <string name="memory_warning">Ваш мессенджер использует %1$s (%2$s) внутренней памяти.
 \n
 \nВы можете включить автоматическое удаление вложений или удалить медиа-файлы вручную.</string>

@@ -22,7 +22,7 @@ public class UserPreviewAdapter extends ListAdapter<MucOptions.User, UserPreview
     private MucOptions.User selectedUser = null;
 
     public UserPreviewAdapter() {
-        super(UserAdapter.DIFF);
+        super(UserAdapter.USER_DIFF);
     }
 
     @NonNull

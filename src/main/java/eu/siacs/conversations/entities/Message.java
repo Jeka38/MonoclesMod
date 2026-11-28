@@ -2303,6 +2303,19 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
             return file.findChildContent("desc", file.getNamespace());
         }
 
+        public void setDescription(final String description) {
+            if (sims == null) toSims();
+            Element file = getFileElement();
+            for (Element child : file.getChildren()) {
+                if (child.getName().equals("desc") && child.getNamespace().equals(file.getNamespace())) {
+                    file.removeChild(child);
+                }
+            }
+            if (description != null && !description.trim().isEmpty()) {
+                file.addChild("desc", file.getNamespace()).setContent(description);
+            }
+        }
+
         public void setName(final String name) {
             if (sims == null) toSims();
             Element file = getFileElement();
@@ -2362,6 +2375,16 @@ public class Message extends AbstractEntity implements AvatarService.Avatarable 
 
             file.removeChild(file.findChild("duration", "https://schema.org/"));
             if (runtime > 0) file.addChild("duration", "https://schema.org/").setContent("PT" + runtime + "S");
+
+            final String desc = getDescription();
+            for (Element child : file.getChildren()) {
+                if (child.getName().equals("desc") && child.getNamespace().equals(file.getNamespace())) {
+                    file.removeChild(child);
+                }
+            }
+            if (desc != null && !desc.trim().isEmpty()) {
+                file.addChild("desc", file.getNamespace()).setContent(desc);
+            }
 
             if (url != null) {
                 Element sources = mediaSharing.findChild("sources", mediaSharing.getNamespace());
