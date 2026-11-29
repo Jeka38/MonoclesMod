@@ -157,14 +157,16 @@ public class MucUsersActivity extends XmppActivity implements XmppConnectionServ
                     admins.add(user);
                 } else if (affiliation == MucOptions.Affiliation.MEMBER) {
                     members.add(user);
-                } else {
+                } else if (user.getRole() == MucOptions.Role.VISITOR) {
                     others.add(user);
+                } else {
+                    members.add(user);
                 }
             }
             addSection(items, "owners", R.string.owner, owners, searching);
             addSection(items, "admins", R.string.admin, admins, searching);
             addSection(items, "members", R.string.member, members, searching);
-            addSection(items, "others", R.string.participant, others, searching);
+            addSection(items, "others", R.string.visitor, others, searching);
         } else {
             items.addAll(sorted);
         }
