@@ -2430,13 +2430,31 @@ public class ConversationFragment extends XmppFragment
             return false;
         }
         this.selectedMessage = message;
-        final PopupMenu popupMenu = new PopupMenu(activity, anchor);
+        final View popupAnchor = binding != null && binding.messageContextMenuAnchor != null ? binding.messageContextMenuAnchor : anchor;
+        final int[] anchorLoc = new int[2];
+        final int[] rootLoc = new int[2];
+        popupAnchor.getLocationOnScreen(anchorLoc);
+        final View root = binding != null ? binding.getRoot() : popupAnchor.getRootView();
+        root.getLocationOnScreen(rootLoc);
+        final int[] tapLoc = new int[2];
+        anchor.getLocationOnScreen(tapLoc);
+        final int xoff = tapLoc[0] - anchorLoc[0];
+        final int yoff = tapLoc[1] - anchorLoc[1];
+        final PopupMenu popupMenu = new PopupMenu(activity, popupAnchor, Gravity.NO_GRAVITY);
         populateContextMenu(popupMenu.getMenu());
         if (popupMenu.getMenu().size() == 0) {
             return false;
         }
         popupMenu.setOnMenuItemClickListener(this::onContextItemSelected);
-        popupMenu.show();
+        try {
+            final java.lang.reflect.Field field = popupMenu.getClass().getDeclaredField("mPopup");
+            field.setAccessible(true);
+            final Object menuPopupHelper = field.get(popupMenu);
+            menuPopupHelper.getClass().getDeclaredMethod("show", int.class, int.class)
+                    .invoke(menuPopupHelper, xoff, yoff);
+        } catch (Exception e) {
+            popupMenu.show();
+        }
         return true;
     }
 

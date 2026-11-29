@@ -713,5 +713,13 @@
             </RelativeLayout>
 
         </de.monocles.mod.WebviewAwareViewPager>
+
+        <View
+            android:id="@+id/message_context_menu_anchor"
+            android:layout_width="1dp"
+            android:layout_height="1dp"
+            android:layout_alignParentTop="true"
+            android:layout_centerHorizontal="true"
+            android:visibility="invisible" />
     </RelativeLayout>
 </layout>
