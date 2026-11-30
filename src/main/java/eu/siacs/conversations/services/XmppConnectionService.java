@@ -5589,8 +5589,9 @@ public class XmppConnectionService extends Service {
                             Log.d(Config.LOGTAG, account.getJid().asBareJid()
                                     + ": successfully fetched vCard avatar for " + avatar.owner + " omittedPep=" + previouslyOmittedPepFetch);
                             if (avatar.owner.isBareJid()) {
-                                if (account.getJid().asBareJid().equals(avatar.owner) && account.getAvatar() == null) {
-                                    Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": had no avatar. replacing with vcard");
+                                if (account.getJid().asBareJid().equals(avatar.owner)
+                                        && !getFileBackend().isAvatarCached(account.getAvatar())) {
+                                    Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": had no usable avatar. replacing with vcard");
                                     account.setAvatar(avatar.getFilename());
                                     databaseBackend.updateAccount(account);
                                     getAvatarService().clear(account);

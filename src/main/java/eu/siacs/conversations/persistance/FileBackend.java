@@ -1690,7 +1690,14 @@ public class FileBackend {
     }
 
     public boolean isAvatarCached(Avatar avatar) {
-        final File file = getAvatarFile(avatar.getFilename());
+        return isAvatarCached(avatar.getFilename());
+    }
+
+    public boolean isAvatarCached(String filename) {
+        if (filename == null) {
+            return false;
+        }
+        final File file = getAvatarFile(filename);
         return file.exists();
     }
 
