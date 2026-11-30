@@ -1,6 +1,6 @@
-# Monocles mod
+# Jiddy
 
-Форк [Monocles Chat](https://codeberg.org/monocles/monocles_chat) — XMPP-клиента для Android (сам Monocles Chat является форком [Conversations](https://conversations.im)). Использует то же пространство имён (`eu.siacs.conversations`), приложение `de.monocles.mod`.
+Форк [Monocles Chat](https://codeberg.org/monocles/monocles_chat) / [Conversations](https://conversations.im) — XMPP-клиент для Android. Пространство имён `eu.siacs.conversations`, приложение `de.monocles.mod`.
 
 Ниже — главные фичи, добавленные за последние два года (2025–2026).
 
