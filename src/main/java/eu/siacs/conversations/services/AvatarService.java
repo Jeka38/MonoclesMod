@@ -511,12 +511,16 @@ public class AvatarService implements OnAdvancedStreamFeaturesLoaded {
         }
         avatar = mXmppConnectionService.getFileBackend().getAvatar(account.getAvatar(), size);
         if (avatar == null) {
+            // Do not cache the generated letter tile under the account key: on startup the
+            // avatar file may still be missing while it is being fetched. Caching the
+            // placeholder would make every later render (MUC details, account list) return
+            // it from cache even after the real avatar has arrived.
             final String displayName = account.getDisplayName();
             final String jid = account.getJid().asBareJid().toEscapedString();
             if (QuickConversationsService.isQuicksy() && !TextUtils.isEmpty(displayName)) {
-                avatar = get(displayName, jid, size, false);
+                return get(displayName, jid, size, false);
             } else {
-                avatar = get(jid, null, size, false);
+                return get(jid, null, size, false);
             }
         }
         mXmppConnectionService.getDrawableCache().put(KEY, avatar);

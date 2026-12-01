@@ -1185,7 +1185,7 @@ public class XmppConnectionService extends Service {
             expireOldFiles();
             deleteWebpreviewCache();
         }
-        // move files from /monocles mod/ --> /Android/data/ for Android >= 30
+        // move files from /Jiddy/ --> /Android/data/ for Android >= 30
         if (Compatibility.runsThirty() && (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
                 && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) && !Compatibility.runsThirtyThree()) {
             StorageHelper.migrateStorage(this);
@@ -5589,8 +5589,9 @@ public class XmppConnectionService extends Service {
                             Log.d(Config.LOGTAG, account.getJid().asBareJid()
                                     + ": successfully fetched vCard avatar for " + avatar.owner + " omittedPep=" + previouslyOmittedPepFetch);
                             if (avatar.owner.isBareJid()) {
-                                if (account.getJid().asBareJid().equals(avatar.owner) && account.getAvatar() == null) {
-                                    Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": had no avatar. replacing with vcard");
+                                if (account.getJid().asBareJid().equals(avatar.owner)
+                                        && !getFileBackend().isAvatarCached(account.getAvatar())) {
+                                    Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": had no usable avatar. replacing with vcard");
                                     account.setAvatar(avatar.getFilename());
                                     databaseBackend.updateAccount(account);
                                     getAvatarService().clear(account);

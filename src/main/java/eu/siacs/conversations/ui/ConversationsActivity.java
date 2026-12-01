@@ -445,7 +445,7 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("Dialler Integration");
-        builder.setMessage("monocles mod is able to integrate with your system's dialler app to allow dialling calls via your configured gateway " + String.join(", ", pstnGateways) + ".\n\nEnabling this integration will require granting microphone permission to the app.  Would you like to enable it now?");
+        builder.setMessage("Jiddy is able to integrate with your system's dialler app to allow dialling calls via your configured gateway " + String.join(", ", pstnGateways) + ".\n\nEnabling this integration will require granting microphone permission to the app.  Would you like to enable it now?");
         builder.setPositiveButton(R.string.yes, (dialog, which) -> {
             final String[] permissions;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

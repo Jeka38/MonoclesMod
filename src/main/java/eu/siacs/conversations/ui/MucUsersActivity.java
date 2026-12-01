@@ -148,7 +148,7 @@ public class MucUsersActivity extends XmppActivity implements XmppConnectionServ
             final List<MucOptions.User> owners = new ArrayList<>();
             final List<MucOptions.User> admins = new ArrayList<>();
             final List<MucOptions.User> members = new ArrayList<>();
-            final List<MucOptions.User> others = new ArrayList<>();
+            final List<MucOptions.User> unregistered = new ArrayList<>();
             for (MucOptions.User user : sorted) {
                 final MucOptions.Affiliation affiliation = user.getAffiliation();
                 if (affiliation == MucOptions.Affiliation.OWNER) {
@@ -157,16 +157,16 @@ public class MucUsersActivity extends XmppActivity implements XmppConnectionServ
                     admins.add(user);
                 } else if (affiliation == MucOptions.Affiliation.MEMBER) {
                     members.add(user);
-                } else if (user.getRole() == MucOptions.Role.VISITOR) {
-                    others.add(user);
                 } else {
-                    members.add(user);
+                    // Affiliation NONE (and OUTCAST in the rare case it is online) means the
+                    // occupant has no persistent membership in the room.
+                    unregistered.add(user);
                 }
             }
             addSection(items, "owners", R.string.owner, owners, searching);
             addSection(items, "admins", R.string.admin, admins, searching);
             addSection(items, "members", R.string.member, members, searching);
-            addSection(items, "others", R.string.visitor, others, searching);
+            addSection(items, "unregistered", R.string.unregistered, unregistered, searching);
         } else {
             items.addAll(sorted);
         }

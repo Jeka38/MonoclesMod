@@ -47,7 +47,7 @@ public class AvatarWorkerTask extends AsyncTask<AvatarService.Avatarable, Void, 
     protected void onPostExecute(Drawable bitmap) {
         if (bitmap != null && !isCancelled()) {
             final ImageView imageView = imageViewReference.get();
-            if (imageView != null) {
+            if (imageView != null && this == getBitmapWorkerTask(imageView)) {
                 imageView.setImageDrawable(bitmap);
                 imageView.setBackgroundColor(0x00000000);
                 if (Build.VERSION.SDK_INT >= 28 && bitmap instanceof AnimatedImageDrawable) {
@@ -62,7 +62,7 @@ public class AvatarWorkerTask extends AsyncTask<AvatarService.Avatarable, Void, 
 
         if (workerTask != null) {
             final AvatarService.Avatarable old = workerTask.avatarable;
-            if (old == null || avatarable != old) {
+            if (old == null || avatarable != old || workerTask.isCancelled()) {
                 workerTask.cancel(true);
             } else {
                 return false;

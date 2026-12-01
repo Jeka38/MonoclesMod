@@ -805,8 +805,25 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
 
         final Contact messageSender = account.getRoster().getContact(counterpart);
         final boolean isRosterContact = messageSender != null && messageSender.showInContactList();
-        final boolean isPrivateMucMessage = mucUserElement != null && !isTypeGroupChat && counterpart.isFullJid();
         final boolean conversationIsProbablyMuc = isTypeGroupChat || (mucUserElement != null || account.getXmppConnection().getMucServersWithholdAccount().contains(counterpart.getDomain().toEscapedString()));
+
+        // Outgoing MUC PMs sent by another client of the same account arrive as sent carbons
+        // (from=account/resource, to=room/nick) and usually have no muc#user element. Route them
+        // to the private conversation with the occupant instead of the room/bogus thread.
+        final boolean ownPrivateMucMessageFromOtherClient = !isTypeGroupChat
+                && mucUserElement == null
+                && to != null
+                && to.isFullJid()
+                && packet.fromAccount(account)
+                && !selfAddressed
+                && mXmppConnectionService.findFirstMuc(to.asBareJid(), account.getJid().asBareJid().toString()) != null;
+        if (ownPrivateMucMessageFromOtherClient) {
+            counterpart = to;
+            selfAddressed = true;
+            status = Message.STATUS_SEND_RECEIVED;
+        }
+
+        final boolean isPrivateMucMessage = mucUserElement != null && !isTypeGroupChat && counterpart.isFullJid();
 
         // A MUC may reflect our own private message back to us with from=room/ourNick and
         // to=room/theirNick. Routing that stanza by `from` would create a bogus PM thread with
@@ -843,11 +860,13 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
             selfAddressed = true;
             status = Message.STATUS_SEND_RECEIVED;
             Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": routing reflected MUC PM to " + counterpart);
+        } else if (ownPrivateMucMessageFromOtherClient) {
+            Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": routing own MUC PM carbon to " + counterpart);
         }
 
         if ((body != null || pgpEncrypted != null || (axolotlEncrypted != null && axolotlEncrypted.hasChild("payload")) || !attachments.isEmpty() || html != null || (packet.hasChild("subject") && packet.hasChild("thread")) || !quickResponseElements.isEmpty()) && !isMucStatusMessage) {
             final Conversation conversation;
-            if (isPrivateMucMessage) {
+            if (isPrivateMucMessage || ownPrivateMucMessageFromOtherClient) {
                 conversation = mXmppConnectionService.findOrCreateConversation(account, counterpart.asBareJid(), counterpart, true, false, query, false, null);
             } else {
                 conversation = mXmppConnectionService.findOrCreateConversation(account, counterpart.asBareJid(), conversationIsProbablyMuc, false, query, false);
@@ -871,7 +890,7 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                 if (remoteMsgId != null && conversation.findMessageWithRemoteId(remoteMsgId, counterpart) != null) {
                     return;
                 }
-                if (ownPrivateMucMessage) {
+                if (ownPrivateMucMessage || ownPrivateMucMessageFromOtherClient) {
                     status = Message.STATUS_SEND_RECEIVED;
                 }
             }

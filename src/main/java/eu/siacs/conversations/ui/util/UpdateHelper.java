@@ -34,7 +34,7 @@ public class UpdateHelper {
     private static boolean dataMoved = false;
 
     private static final File PAM_MainDirectory = new File(Environment.getExternalStorageDirectory().getAbsolutePath() + "/Monocles Messenger/");
-    private static final File monocles_MainDirectory = new File(Environment.getExternalStorageDirectory() + "/monocles mod/");
+    private static final File monocles_MainDirectory = new File(Environment.getExternalStorageDirectory() + "/Jiddy/");
     private static final File PAM_PicturesDirectory = new File(Environment.getExternalStorageDirectory().getAbsolutePath() + "/Monocles Messenger/Media/Monocles Messenger Images/");
     private static final File PAM_FilesDirectory = new File(Environment.getExternalStorageDirectory().getAbsolutePath() + "/Monocles Messenger/Media/Monocles Messenger Files/");
     private static final File PAM_AudiosDirectory = new File(Environment.getExternalStorageDirectory().getAbsolutePath() + "/Monocles Messenger/Media/Monocles Messenger Audios/");
@@ -64,7 +64,7 @@ public class UpdateHelper {
             final String Message = "message_shown_" + monocles_message;
             final boolean SHOW_MESSAGE = getPrefs.getBoolean(Message, true);
             if (activity instanceof ConversationsActivity && (SHOW_MESSAGE && updateInstalled(activity) && Config.SHOW_MIGRATION_INFO)) {
-                Log.d(Config.LOGTAG, "UpdateHelper: installed update from Monocles Messenger to monocles mod");
+                Log.d(Config.LOGTAG, "UpdateHelper: installed update from Monocles Messenger to Jiddy");
                 activity.runOnUiThread(() -> {
                     final AlertDialog.Builder builder = new AlertDialog.Builder(activity);
                     builder.setTitle(activity.getString(R.string.title_activity_updater));
@@ -75,7 +75,7 @@ public class UpdateHelper {
                     builder.create().show();
                 });
             } else if (activity instanceof WelcomeActivity && (SHOW_MESSAGE && newInstalled(activity) && !Config.SHOW_MIGRATION_INFO && PAMInstalled(activity))) {
-                Log.d(Config.LOGTAG, "UpdateHelper: new installed monocles mod");
+                Log.d(Config.LOGTAG, "UpdateHelper: new installed Jiddy");
                 showNewInstalledDialog(activity);
             }
         }
@@ -145,7 +145,7 @@ public class UpdateHelper {
 
     public static void moveData_PAM_monocles() {
         if (PAM_PicturesDirectory.exists() && PAM_PicturesDirectory.isDirectory()) {
-            final File newPicturesDirectory = new File(Environment.getExternalStorageDirectory() + "/Monocles Messenger/Media/monocles mod Images/");
+            final File newPicturesDirectory = new File(Environment.getExternalStorageDirectory() + "/Monocles Messenger/Media/Jiddy Images/");
             newPicturesDirectory.getParentFile().mkdirs();
             final File[] files = PAM_PicturesDirectory.listFiles();
             if (files == null) {
@@ -158,7 +158,7 @@ public class UpdateHelper {
             }
         }
         if (PAM_FilesDirectory.exists() && PAM_FilesDirectory.isDirectory()) {
-            final File newFilesDirectory = new File(Environment.getExternalStorageDirectory() + "/Monocles Messenger/Media/monocles mod Files/");
+            final File newFilesDirectory = new File(Environment.getExternalStorageDirectory() + "/Monocles Messenger/Media/Jiddy Files/");
             newFilesDirectory.mkdirs();
             final File[] files = PAM_FilesDirectory.listFiles();
             if (files == null) {
@@ -171,7 +171,7 @@ public class UpdateHelper {
             }
         }
         if (PAM_AudiosDirectory.exists() && PAM_AudiosDirectory.isDirectory()) {
-            final File newAudiosDirectory = new File(Environment.getExternalStorageDirectory() + "/Monocles Messenger/Media/monocles mod Audios/");
+            final File newAudiosDirectory = new File(Environment.getExternalStorageDirectory() + "/Monocles Messenger/Media/Jiddy Audios/");
             newAudiosDirectory.mkdirs();
             final File[] files = PAM_AudiosDirectory.listFiles();
             if (files == null) {
@@ -184,7 +184,7 @@ public class UpdateHelper {
             }
         }
         if (PAM_VideosDirectory.exists() && PAM_VideosDirectory.isDirectory()) {
-            final File newVideosDirectory = new File(Environment.getExternalStorageDirectory() + "/Monocles Messenger/Media/monocles mod Videos/");
+            final File newVideosDirectory = new File(Environment.getExternalStorageDirectory() + "/Monocles Messenger/Media/Jiddy Videos/");
             newVideosDirectory.mkdirs();
             final File[] files = PAM_VideosDirectory.listFiles();
             if (files == null) {

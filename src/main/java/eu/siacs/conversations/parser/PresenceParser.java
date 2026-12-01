@@ -512,7 +512,12 @@ public class PresenceParser extends AbstractParser implements
         if (type == null) {
             final String resource = from.isBareJid() ? "" : from.getResource();
             Avatar avatar = Avatar.parsePresence(packet.findChild("x", "vcard-temp:x:update"));
-            if (avatar != null && (!contact.isSelf() || account.getAvatar() == null)) {
+            // On startup the account may still remember an avatar file name while the file
+            // itself is gone (cache was cleared). In that case a reflected presence from our
+            // own account must still trigger a fetch instead of leaving a letter placeholder.
+            final boolean selfAvatarMissing = contact.isSelf()
+                    && !mXmppConnectionService.getFileBackend().isAvatarCached(account.getAvatar());
+            if (avatar != null && (!contact.isSelf() || selfAvatarMissing)) {
                 avatar.owner = from.asBareJid();
                 if (mXmppConnectionService.getFileBackend().isAvatarCached(avatar)) {
                     if (avatar.owner.equals(account.getJid().asBareJid())) {
