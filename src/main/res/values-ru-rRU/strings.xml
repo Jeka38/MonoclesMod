@@ -1769,6 +1769,9 @@
     <string name="reset_smiles_pack">Сбросить набор смайлов</string>
     <string name="reset_smiles_pack_summary">Удалить импортированные смайлы и снова использовать встроенные</string>
     <string name="smiles_reset_done">Встроенные смайлы восстановлены</string>
+    <string name="rescan_client_icons">Перезагрузить иконки клиентов</string>
+    <string name="rescan_client_icons_summary">Перечитать набор из Download/Jiddy/client_icons</string>
+    <string name="rescan_client_icons_done">Загружено иконок клиентов: %1$d</string>
     <string name="failed_to_delete_gif">Не удалось удалить GIF</string>
     <string name="pref_accept_invites_from_strangers">Приглашения от незнакомцев</string>
     <string name="pref_accept_invites_from_strangers_summary">Принимайте приглашения в групповые чаты от незнакомцев</string>

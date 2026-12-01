@@ -1653,6 +1653,9 @@
     <string name="reset_smiles_pack">Reset Smiles pack</string>
     <string name="reset_smiles_pack_summary">Remove imported smiles and use built-in smiles again</string>
     <string name="smiles_reset_done">Built-in smiles restored</string>
+    <string name="rescan_client_icons">Reload client icons</string>
+    <string name="rescan_client_icons_summary">Reread the iconset from Download/Jiddy/client_icons</string>
+    <string name="rescan_client_icons_done">Loaded %1$d client icons</string>
     <string name="pref_accept_invites_from_strangers">Invites from strangers</string>
     <string name="pref_accept_invites_from_strangers_summary">Accept invites to group chats from strangers</string>
     <string name="rtp_state_contact_offline">No online resource to call</string>

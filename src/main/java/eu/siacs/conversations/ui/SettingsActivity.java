@@ -966,6 +966,15 @@ public class SettingsActivity extends XmppActivity implements OnSharedPreference
             });
         }
 
+        final Preference rescanClientIcons = mSettingsFragment.findPreference("rescan_client_icons");
+        if (rescanClientIcons != null) {
+            rescanClientIcons.setOnPreferenceClickListener(preference -> {
+                final int count = ClientIconUtils.forceRefreshIcons(this);
+                Toast.makeText(this, getString(R.string.rescan_client_icons_done, count), Toast.LENGTH_LONG).show();
+                return true;
+            });
+        }
+
         final Preference importOwnGifs = mSettingsFragment.findPreference("import_own_gifs");
         if (importOwnGifs != null) {
             importOwnGifs.setOnPreferenceClickListener(

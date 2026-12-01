@@ -90,6 +90,7 @@ import eu.siacs.conversations.services.EmojiInitializationService;
 import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.services.XmppConnectionService.XmppConnectionBinder;
 import eu.siacs.conversations.ui.util.AvatarWorkerTask;
+import eu.siacs.conversations.ui.util.ClientIconUtils;
 import eu.siacs.conversations.ui.util.CustomTab;
 import eu.siacs.conversations.ui.util.PresenceSelector;
 import eu.siacs.conversations.ui.util.SoftKeyboardUtils;
@@ -1332,6 +1333,9 @@ public abstract class XmppActivity extends ActionBarActivity {
     public void onResume() {
         super.onResume();
         initializeScreenshotSecurity();
+        if (ClientIconUtils.refreshIconsIfChanged(this)) {
+            refreshUi();
+        }
     }
 
     protected int findTheme() {

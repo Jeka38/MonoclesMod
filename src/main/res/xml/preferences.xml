@@ -441,6 +441,10 @@
             android:summary="@string/reset_smiles_pack_summary"
             android:key="reset_smiles_pack" />
         <Preference
+            android:title="@string/rescan_client_icons"
+            android:summary="@string/rescan_client_icons_summary"
+            android:key="rescan_client_icons" />
+        <Preference
             android:title="@string/clear_blocked_media"
             android:key="clear_blocked_media" />
         <SwitchPreference
