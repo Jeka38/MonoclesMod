@@ -364,86 +364,40 @@ public class WebSocketTransport implements XmppTransport {
      */
     private final class FrameOutputStream extends OutputStream {
 
-        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        /** Number of currently open elements in {@link #buffer}. */
-        private int depth;
-        private boolean inTag;
-        private boolean tagClosing;
-        private boolean tagNameSeen;
-        private boolean inSkip;
-        private char quote;
-        private char previous;
+        private final ElementFramer framer = new ElementFramer(this::sendElement);
 
         @Override
-        public synchronized void write(final int b) {
-            final char c = (char) (b & 0xFF);
-            if (outsideFrame() && c != '<') {
-                // drop whitespace and stray text between frames
-                return;
-            }
-            buffer.write(b);
-            scan(c);
-            if (outsideFrame()) {
-                emit();
-            }
+        public void write(final int b) {
+            framer.write(b);
         }
 
         @Override
-        public synchronized void write(@NonNull final byte[] bytes, final int offset, final int length) {
-            for (int i = 0; i < length; i++) {
-                write(bytes[offset + i]);
-            }
+        public void write(@NonNull final byte[] bytes, final int offset, final int length) {
+            framer.write(bytes, offset, length);
         }
 
         @Override
-        public synchronized void flush() {
+        public void flush() {
             flushFrame();
         }
 
         /** Emits whatever is buffered, even an incomplete element (used on shutdown). */
-        synchronized void flushFrame() {
-            if (buffer.size() == 0) {
-                return;
-            }
-            final String frame = takeBuffer();
-            if (!frame.isEmpty()) {
-                send(frame);
-            }
+        void flushFrame() {
+            framer.flushElement();
         }
 
-        private boolean outsideFrame() {
-            return depth == 0 && !inTag && !inSkip && quote == 0;
-        }
-
-        private String takeBuffer() {
-            final String frame = buffer.toString(StandardCharsets.UTF_8).trim();
-            buffer.reset();
-            depth = 0;
-            inTag = false;
-            tagClosing = false;
-            tagNameSeen = false;
-            inSkip = false;
-            quote = 0;
-            previous = 0;
-            return frame;
-        }
-
-        private void emit() {
-            final String frame = takeBuffer();
-            if (frame.isEmpty()) {
+        private void sendElement(final String element) {
+            if (element.startsWith("<?xml")) {
                 return;
             }
-            if (frame.startsWith("<?xml")) {
+            if (element.startsWith("<stream:stream")) {
+                send(openFrame(element));
                 return;
             }
-            if (frame.startsWith("<stream:stream")) {
-                send(openFrame(frame));
+            if (element.equals("</stream:stream>")) {
                 return;
             }
-            if (frame.equals("</stream:stream>")) {
-                return;
-            }
-            send(frame);
+            send(element);
         }
 
         /** Rewrites {@code <stream:stream ...>} into an RFC 7395 {@code <open/>} frame. */
@@ -471,72 +425,6 @@ public class WebSocketTransport implements XmppTransport {
                 return;
             }
             socket.send(frame);
-        }
-
-        /**
-         * Minimal XML scanner: tracks element depth so a frame boundary is the end of a complete
-         * top-level element. Attribute quotes are honoured and {@code <? ?>} / {@code <!-- -->}
-         * are skipped. XML text cannot contain a raw {@code <}, which makes this sufficient.
-         */
-        private void scan(final char c) {
-            if (inSkip) {
-                if (c == '>') {
-                    inSkip = false;
-                    inTag = false;
-                }
-                previous = c;
-                return;
-            }
-            if (quote != 0) {
-                if (c == quote) {
-                    quote = 0;
-                }
-                previous = c;
-                return;
-            }
-            if (inTag) {
-                if (!tagNameSeen) {
-                    if (c == '/') {
-                        tagClosing = true;
-                        tagNameSeen = true;
-                    } else if (c == '!' || c == '?') {
-                        inSkip = true;
-                        tagNameSeen = true;
-                    } else if (!Character.isWhitespace(c)) {
-                        tagNameSeen = true;
-                    }
-                    previous = c;
-                    return;
-                }
-                if (c == '"' || c == '\'') {
-                    quote = c;
-                } else if (c == '>') {
-                    inTag = false;
-                    if (tagClosing) {
-                        depth = Math.max(0, depth - 1);
-                    } else if (previous != '/') {
-                        if (startsWithStreamOpener()) {
-                            // the opener is not a container in RFC 7395: <open/> is a frame of its own
-                            depth = 0;
-                        } else {
-                            depth++;
-                        }
-                    }
-                }
-                previous = c;
-                return;
-            }
-            if (c == '<') {
-                inTag = true;
-                tagClosing = false;
-                tagNameSeen = false;
-            }
-            previous = c;
-        }
-
-        private boolean startsWithStreamOpener() {
-            final String current = buffer.toString(StandardCharsets.UTF_8);
-            return current.startsWith("<stream:stream");
         }
     }
 }

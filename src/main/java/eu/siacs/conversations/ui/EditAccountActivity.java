@@ -91,6 +91,7 @@ import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.OnKeyStatusUpdated;
 import eu.siacs.conversations.xmpp.OnUpdateBlocklist;
 import eu.siacs.conversations.xmpp.XmppConnection;
+import eu.siacs.conversations.xmpp.transport.BoshTransport;
 import eu.siacs.conversations.xmpp.transport.WebSocketTransport;
 import eu.siacs.conversations.xmpp.XmppConnection.Features;
 import eu.siacs.conversations.xmpp.forms.Data;
@@ -301,6 +302,16 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 removeErrorsOnAllBut(binding.websocketLayout);
                 return;
             }
+            final String bosh = BoshTransport.normalize(
+                    mShowOptions
+                            ? CharMatcher.whitespace().removeFrom(binding.bosh.getText())
+                            : mAccount == null ? null : mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL));
+            if (bosh != null && !isValidBoshUrl(bosh)) {
+                binding.boshLayout.setError(getString(R.string.not_valid_bosh_url));
+                binding.bosh.requestFocus();
+                removeErrorsOnAllBut(binding.boshLayout);
+                return;
+            }
             if (jid.getLocal() == null) {
                 if (mUsernameMode) {
                     binding.accountJidLayout.setError(getString(R.string.invalid_username));
@@ -334,6 +345,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 mAccount.setKey(
                         Account.KEY_PROXY65_PORT, proxyHost.isEmpty() ? "" : String.valueOf(numericProxyPort));
                 mAccount.setKey(WebSocketTransport.ACCOUNT_KEY_URL, Strings.nullToEmpty(webSocket));
+                mAccount.setKey(BoshTransport.ACCOUNT_KEY_URL, Strings.nullToEmpty(bosh));
                 if (!xmppConnectionService.updateAccount(mAccount)) {
                     ToastCompat.makeText(EditAccountActivity.this, R.string.unable_to_update_account, ToastCompat.LENGTH_SHORT).show();
                     return;
@@ -352,6 +364,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 mAccount.setKey(
                         Account.KEY_PROXY65_PORT, proxyHost.isEmpty() ? "" : String.valueOf(numericProxyPort));
                 mAccount.setKey(WebSocketTransport.ACCOUNT_KEY_URL, Strings.nullToEmpty(webSocket));
+                mAccount.setKey(BoshTransport.ACCOUNT_KEY_URL, Strings.nullToEmpty(bosh));
                 mAccount.setOption(Account.OPTION_REGISTER, registerNewAccount);
                 xmppConnectionService.createAccount(mAccount);
             }
@@ -714,7 +727,8 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 !String.valueOf(this.mAccount.getPort()).equals(this.binding.port.getText().toString()) ||
                 (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_HOST)).equals(this.binding.proxyHostname.getText().toString())) ||
                 (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_PORT)).equals(this.binding.proxyPort.getText().toString())) ||
-                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)).equals(this.binding.websocket.getText().toString()));
+                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)).equals(this.binding.websocket.getText().toString())) ||
+                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL)).equals(this.binding.bosh.getText().toString()));
     }
 
     protected boolean jidEdited() {
@@ -1393,6 +1407,11 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                     .getEditableText()
                     .append(Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)));
             this.binding.websocketLayout.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
+            this.binding.bosh.setText("");
+            this.binding.bosh
+                    .getEditableText()
+                    .append(Strings.nullToEmpty(this.mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL)));
+            this.binding.boshLayout.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
 
         }
 
@@ -1691,7 +1710,32 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         }
     }
 
+    /**
+     * Accepts an absolute http:// or https:// URL, e.g. {@code https://example.org/bosh}.
+     * Callers pass the result of {@link BoshTransport#normalize(String)}, so a bare host already has
+     * the https:// scheme.
+     */
+    private static boolean isValidBoshUrl(final String url) {
+        if (url == null || url.isEmpty()) {
+            return true;
+        }
+        final String lower = url.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+            return false;
+        }
+        try {
+            final okhttp3.HttpUrl parsed = okhttp3.HttpUrl.parse(url);
+            return parsed != null && parsed.host() != null && !parsed.host().isEmpty();
+        } catch (final Exception e) {
+            return false;
+        }
+    }
+
     private void removeErrorsOnAllBut(TextInputLayout exception) {
+        if (this.binding.boshLayout != exception) {
+            this.binding.boshLayout.setErrorEnabled(false);
+            this.binding.boshLayout.setError(null);
+        }
         if (this.binding.websocketLayout != exception) {
             this.binding.websocketLayout.setErrorEnabled(false);
             this.binding.websocketLayout.setError(null);

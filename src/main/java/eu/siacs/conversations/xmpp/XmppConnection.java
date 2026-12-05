@@ -117,6 +117,7 @@ import eu.siacs.conversations.xmpp.stanzas.streammgmt.AckPacket;
 import eu.siacs.conversations.xmpp.stanzas.streammgmt.EnablePacket;
 import eu.siacs.conversations.xmpp.stanzas.streammgmt.RequestPacket;
 import eu.siacs.conversations.xmpp.stanzas.streammgmt.ResumePacket;
+import eu.siacs.conversations.xmpp.transport.BoshTransport;
 import eu.siacs.conversations.xmpp.transport.SocketTransport;
 import eu.siacs.conversations.xmpp.transport.WebSocketTransport;
 import eu.siacs.conversations.xmpp.transport.XmppTransport;
@@ -180,6 +181,8 @@ public class XmppConnection implements Runnable {
     private final XmppConnectionService mXmppConnectionService;
     private Socket socket;
     private XmppTransport transport;
+    /** A start tag already consumed while opening the stream, handed to {@link #processStream()}. */
+    private Tag pendingStartTag;
     private XmlReader tagReader;
     private TagWriter tagWriter = new TagWriter();
     private boolean shouldAuthenticate = true;
@@ -444,6 +447,8 @@ public class XmppConnection implements Runnable {
                         + ": connecting via " + webSocket.describe());
                 try {
                     webSocket.connect();
+                    // wss:// is TLS by itself; there is no STARTTLS inside the stream.
+                    features.encryptionEnabled = true;
                     if (!startXmpp(webSocket)) {
                         throw new StateChangingException(Account.State.STREAM_OPENING_ERROR);
                     }
@@ -455,6 +460,38 @@ public class XmppConnection implements Runnable {
                     throw e;
                 } catch (final Exception e) {
                     throw new IOException("webSocket connection failed", e);
+                }
+            } else if (BoshTransport.isBoshUrl(account)) {
+                final String boshUrl = BoshTransport.urlFor(account);
+                // OkHttp does its own hostname verification against the URL; remember an explicit
+                // hostname so the XMPP domain check later does not reject the certificate.
+                final okhttp3.HttpUrl parsedBoshUrl = okhttp3.HttpUrl.parse(boshUrl);
+                if (parsedBoshUrl != null) {
+                    this.verifiedHostname = parsedBoshUrl.host();
+                }
+                final BoshTransport bosh = new BoshTransport(
+                        boshUrl,
+                        mXmppConnectionService.getHttpConnectionManager().buildBoshClient(account),
+                        account.getServer(),
+                        account.getJid().asBareJid().toEscapedString());
+                this.transport = bosh;
+                Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                        + ": connecting via " + bosh.describe());
+                try {
+                    bosh.connect();
+                    // https:// is TLS by itself; there is no STARTTLS inside the stream.
+                    features.encryptionEnabled = true;
+                    if (!startXmpp(bosh)) {
+                        throw new StateChangingException(Account.State.STREAM_OPENING_ERROR);
+                    }
+                } catch (final InterruptedException e) {
+                    Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                            + ": thread was interrupted before beginning stream");
+                    return;
+                } catch (final StateChangingException e) {
+                    throw e;
+                } catch (final Exception e) {
+                    throw new IOException("bosh connection failed", e);
                 }
             } else {
                 final String domain = account.getServer();
@@ -655,7 +692,9 @@ public class XmppConnection implements Runnable {
         } else {
             // A plain socket has no TLS yet; a framed transport is always TLS (wss://).
             quickStart = establishStream(
-                    transport.isFramed() ? SSLSockets.Version.TLS_1_2 : SSLSockets.Version.NONE);
+                    transport.isImplicitlySecure()
+                            ? SSLSockets.Version.TLS_1_2
+                            : SSLSockets.Version.NONE);
         }
         final Tag tag = tagReader.readTag();
         if (Thread.currentThread().isInterrupted()) {
@@ -664,9 +703,16 @@ public class XmppConnection implements Runnable {
         if (tag == null) {
             return false;
         }
+        // BOSH has no stream opener of its own: the first element is <stream:features/>.
+        final boolean boshFeatures = isStreamFeatures(tag)
+                && transport.restartStyle() == XmppTransport.RestartStyle.BOSH;
         final boolean success = tag.isStart("stream", Namespace.STREAMS)
-                || tag.isStart("open", WebSocketTransport.FRAMING_NAMESPACE);
-        if (success) {
+                || tag.isStart("open", WebSocketTransport.FRAMING_NAMESPACE)
+                || boshFeatures;
+        if (boshFeatures) {
+            this.pendingStartTag = tag;
+        }
+        if (success && !boshFeatures) {
             final var from = tag.getAttribute("from");
             // 'from' is optional in a raw stream reply but RFC 7395 requires it on <open/>.
             final boolean framed = transport.isFramed();
@@ -722,13 +768,20 @@ public class XmppConnection implements Runnable {
     private void processStream() throws XmlPullParserException, IOException {
         final CountDownLatch streamCountDownLatch = new CountDownLatch(1);
         this.mStreamCountDownLatch = streamCountDownLatch;
-        Tag nextTag = tagReader.readTag();
+        Tag nextTag = this.pendingStartTag;
+        this.pendingStartTag = null;
+        if (nextTag == null) {
+            nextTag = tagReader.readTag();
+        }
         // RFC 7395 ends the stream with </close> instead of </stream:stream>.
         while (nextTag != null
                 && !nextTag.isEnd("stream")
                 && !nextTag.isEnd("close", WebSocketTransport.FRAMING_NAMESPACE)) {
             if (nextTag.isStart("error")) {
                 processStreamError(nextTag);
+            } else if (nextTag.isStart("body", BoshTransport.NAMESPACE)) {
+                // Only a tolerant BOSH connection manager forwards <body/> inside the stream.
+                tagReader.readElement(nextTag);
             } else if (isStreamFeatures(nextTag)) {
                 processStreamFeatures(nextTag);
             } else if (nextTag.isStart("proceed", Namespace.TLS)) {
@@ -1042,6 +1095,13 @@ public class XmppConnection implements Runnable {
         this.quickStartInProgress = false;
         if (version == SaslMechanism.Version.SASL) {
             tagReader.reset();
+            if (transport != null && transport.restartStyle() == XmppTransport.RestartStyle.BOSH) {
+                // XEP-0206 §5: a restart is a <body xmpp:restart='true'/> request; the answer
+                // carries the new <stream:features/>.
+                transport.restartStream();
+                processStream();
+                return true;
+            }
             // A framed transport is already inside <open/>; the server restarts with a new <open/>.
             sendStartStream(false, true);
             final Tag tag = tagReader.readTag();
@@ -1701,7 +1761,15 @@ public class XmppConnection implements Runnable {
         }
     }
     private boolean isSecure() {
-        return features.encryptionEnabled || Config.ALLOW_NON_TLS_CONNECTIONS || account.isOnion() || account.isI2P();
+        final boolean transportSecure =
+                this.transport != null && this.transport.isImplicitlySecure();
+        final boolean framedTransport =
+                this.transport != null && this.transport.isFramed();
+        return features.encryptionEnabled
+                || transportSecure
+                || (Config.ALLOW_NON_TLS_CONNECTIONS && !framedTransport)
+                || account.isOnion()
+                || account.isI2P();
     }
 
 
@@ -2635,6 +2703,13 @@ public class XmppConnection implements Runnable {
     }
 
     private void sendStartStream(final boolean from, final boolean flush) throws IOException {
+        if (transport != null && transport.restartStyle() == XmppTransport.RestartStyle.BOSH) {
+            // The BOSH <body/> request has already opened the stream; a restart is a separate request.
+            if (flush) {
+                transport.flush();
+            }
+            return;
+        }
         if (transport != null && transport.isFramed()) {
             sendFramedOpen(from, flush);
             return;
@@ -2881,6 +2956,16 @@ public class XmppConnection implements Runnable {
                 }
             } else {
                 forceCloseSocket();
+            }
+        }
+        // A BOSH stream has no socket to close: the terminated session is all that is left.
+        final XmppTransport currentTransport = this.transport;
+        if (force && currentTransport != null && currentTransport.isFramed()) {
+            try {
+                currentTransport.closeStream();
+            } catch (final IOException e) {
+                Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                        + ": could not terminate the transport session (" + e.getMessage() + ")");
             }
         }
     }

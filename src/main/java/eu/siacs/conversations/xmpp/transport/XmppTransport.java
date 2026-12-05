@@ -28,6 +28,40 @@ public interface XmppTransport extends Closeable {
      */
     boolean isFramed();
 
+    /**
+     * Which restart element the transport needs after SASL, i.e. how the stream is re-opened.
+     *
+     * Raw TCP and WebSocket re-open with the normal stream opener ({@code <stream:stream>} or
+     * {@code <open/>}). BOSH (XEP-0206 §5) instead sends a {@code <body xmpp:restart='true'/>}
+     * request, which is not part of the XML stream at all.
+     */
+    default RestartStyle restartStyle() {
+        return RestartStyle.STREAM;
+    }
+
+    /**
+     * Re-opens the stream itself when {@link #restartStyle()} is {@link RestartStyle#BOSH}. Called
+     * after SASL success instead of writing a new stream opener.
+     */
+    default void restartStream() throws IOException {
+        throw new UnsupportedOperationException("this transport has no separate stream restart");
+    }
+
+    /**
+     * True when the stream is TLS by virtue of the transport itself (wss://, https://), so no
+     * STARTTLS or TLS upgrade happens inside the stream.
+     */
+    default boolean isImplicitlySecure() {
+        return isFramed();
+    }
+
+    enum RestartStyle {
+        /** Re-open the stream inside the transport (TCP, WebSocket). */
+        STREAM,
+        /** Send a BOSH {@code <body xmpp:restart='true'/>} request (XEP-0206). */
+        BOSH
+    }
+
     /** Sends queued frames; a no-op for a raw socket. */
     void flush() throws IOException;
 

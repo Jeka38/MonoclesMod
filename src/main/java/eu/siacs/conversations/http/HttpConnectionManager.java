@@ -176,6 +176,20 @@ public class HttpConnectionManager extends AbstractConnectionManager {
      * Client for an XMPP-over-WebSocket connection. Read timeout is disabled because an idle XMPP
      * stream can legitimately stay silent; keep-alive pings are handled by the protocol layer.
      */
+    /**
+     * Client for BOSH long polling. The read timeout stays disabled so held requests survive the
+     * server's {@code wait}, but every call gets an overall deadline slightly above it.
+     */
+    public OkHttpClient buildBoshClient(final Account account) {
+        final OkHttpClient.Builder builder = newBuilder(
+                mXmppConnectionService.useTorToConnect() || account.isOnion(),
+                mXmppConnectionService.useI2PToConnect() || account.isI2P());
+        builder.readTimeout(0, TimeUnit.SECONDS);
+        builder.callTimeout(90, TimeUnit.SECONDS);
+        setupTrustManager(builder, true);
+        return builder.build();
+    }
+
     public OkHttpClient buildWebSocketClient(final Account account) {
         final OkHttpClient.Builder builder = newBuilder(
                 mXmppConnectionService.useTorToConnect() || account.isOnion(),
