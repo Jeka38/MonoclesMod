@@ -225,6 +225,7 @@ import eu.siacs.conversations.utils.CameraUtils;
 import eu.siacs.conversations.utils.ChatBackgroundHelper;
 import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.Emoticons;
+import eu.siacs.conversations.utils.FileAccessDiagnostics;
 import eu.siacs.conversations.utils.GeoHelper;
 import eu.siacs.conversations.utils.MenuDoubleTabUtil;
 import eu.siacs.conversations.utils.MessageUtils;
@@ -4290,6 +4291,11 @@ public class ConversationFragment extends XmppFragment
         updateChatBG();
         setupEmojiSearch();
         updateLiveLocationBanner();
+        // Read state may have moved on another device while this chat was closed; pull it now
+        // instead of waiting for a PEP push that the server may never deliver to us.
+        if (activity != null && activity.xmppConnectionService != null && conversation != null) {
+            activity.xmppConnectionService.requestMdsRefresh(conversation.getAccount());
+        }
     }
 
     private void disableEncrpytionForExceptions() {
@@ -6434,7 +6440,7 @@ public class ConversationFragment extends XmppFragment
         }
         final File file = ((XmppActivity) activity).xmppConnectionService.getFileBackend().getFile(message);
         if (!file.exists()) {
-            ToastCompat.makeText(activity, R.string.file_deleted, Toast.LENGTH_SHORT).show();
+            ToastCompat.makeText(activity, FileAccessDiagnostics.getMessage(activity, file), Toast.LENGTH_SHORT).show();
             return;
         }
         final Message.FileParams params = message.getFileParams();

@@ -142,6 +142,7 @@ import eu.siacs.conversations.ui.util.StyledAttributes;
 import eu.siacs.conversations.ui.util.ViewUtil;
 import eu.siacs.conversations.ui.widget.ClickableMovementMethod;
 import eu.siacs.conversations.ui.widget.RichLinkView;
+import eu.siacs.conversations.utils.FileAccessDiagnostics;
 import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.CryptoHelper;
 import eu.siacs.conversations.utils.Emoticons;
@@ -758,10 +759,13 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     }
 
     private void displayXmppMessage(final ViewHolder viewHolder, final String rawBody, final Account account) {
-        final String body = rawBody.toLowerCase();
+        // Keep the original case: the JID is only case-insensitive in its local/domain part, and
+        // the button must not visibly change a password or nick that happens to follow it.
+        final String body = rawBody.trim();
+        final String lower = body.toLowerCase(Locale.ROOT);
         boolean group;
         String contact;
-        if (body.startsWith("xmpp:")) {
+        if (lower.startsWith("xmpp:")) {
             final String fragment = body.split(":", 2)[1];
             try {
                 group = ((fragment.split("\\?")[1]) != null && (fragment.split("\\?")[1]).length() > 0 && (fragment.split("\\?")[1]).equalsIgnoreCase("join"));
@@ -909,8 +913,10 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         if (message.isXmppUri()) {
             return true;
         }
-        final String body = message.getBody().trim().toLowerCase();
-        if (body.isEmpty() || body.contains(" ")) {
+        final String body = message.getBody().trim();
+        // A bare JID only gets a button when it is the whole message. `name@server.com pass`
+        // (e.g. credentials) must stay plain text: the button would otherwise show the password.
+        if (body.isEmpty() || body.chars().anyMatch(Character::isWhitespace)) {
             return false;
         }
         if (body.contains("://")) {
@@ -1363,6 +1369,77 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         viewHolder.messageBody.setTextIsSelectable(false);
     }
 
+    /**
+     * Some clients put a technical label (the namespace, a protocol name or the media type) into the
+     * XEP-0385 {@code <desc>} instead of a human-readable caption. Such a value is not a caption and
+     * must never be rendered as one under the attachment.
+     */
+    private static boolean isTechnicalFileDescription(final String description, final Message message) {
+        if (description == null) {
+            return false;
+        }
+        final String value = description.trim().toLowerCase(Locale.ROOT);
+        if (value.isEmpty()) {
+            return true;
+        }
+        if (value.startsWith("urn:xmpp:") || value.startsWith("http://") && value.contains("xmpp")) {
+            return true;
+        }
+        switch (value) {
+            case "sims":
+            case "xep-0385":
+            case "xep-0385: sims":
+            case "sims (xep-0385)":
+            case "stateless inline media sharing":
+            case "media":
+            case "media sharing":
+            case "file":
+            case "image":
+            case "video":
+            case "audio":
+            case "attachment":
+                return true;
+            default:
+                break;
+        }
+        // A bare MIME type ("image/jpeg") describes the format, not the picture.
+        final String mime = message.getMimeType();
+        if (mime != null && value.equals(mime.trim().toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        // The URL or the file name is already visible as the attachment itself.
+        final Message.FileParams params = message.getFileParams();
+        if (params != null) {
+            final String url = params.url == null ? null : params.url.trim().toLowerCase(Locale.ROOT);
+            if (url != null && !url.isEmpty() && value.equals(url)) {
+                return true;
+            }
+            final String name = params.getName() == null ? null : params.getName().trim().toLowerCase(Locale.ROOT);
+            return name != null && !name.isEmpty() && value.equals(name);
+        }
+        return false;
+    }
+
+    /**
+     * The attachment is gone from local storage but the message still knows a remote URL. Offer a
+     * fresh download instead of a dead end; this also covers files removed by the system, a clean
+     * install without the media, or a cleared app storage.
+     */
+    private void displayFilesystemMissingAttachment(ViewHolder viewHolder, final Message message,
+                                                   final boolean darkBackground, final int type,
+                                                   final boolean hasRemote) {
+        if (hasRemote) {
+            new Thread(new markFileDeletedFinisher(message, activity)).start();
+            displayDownloadableMessage(viewHolder, message,
+                    activity.getString(R.string.download_again_x_file,
+                            UIHelper.getFileDescriptionString(activity, message)),
+                    darkBackground, type);
+        } else {
+            final DownloadableFile file = activity.xmppConnectionService.getFileBackend().getFile(message);
+            displayInfoMessage(viewHolder, FileAccessDiagnostics.getMessage(activity, file), darkBackground, message);
+        }
+    }
+
     private void displayDownloadableMessage(ViewHolder viewHolder, final Message message, String text, final boolean darkBackground, final int type) {
         displayTextMessage(viewHolder, message, darkBackground, type);
         setFileNameInBody(viewHolder, message, darkBackground, type);
@@ -1435,12 +1512,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         setFileNameInBody(viewHolder, message, darkBackground, type);
         final DownloadableFile file = activity.xmppConnectionService.getFileBackend().getFile(message);
         if (file != null && !file.exists() && !message.isFileDeleted()) {
-            new Thread(new markFileDeletedFinisher(message, activity)).start();
-            if (message.hasFileOnRemoteHost()) {
-                displayDownloadableMessage(viewHolder, message, activity.getString(R.string.download_x_file, UIHelper.getFileDescriptionString(activity, message)), darkBackground, type);
-            } else {
-                displayInfoMessage(viewHolder, activity.getString(R.string.file_deleted), darkBackground, message);
-            }
+            displayFilesystemMissingAttachment(viewHolder, message, darkBackground, type,
+                    message.hasFileOnRemoteHost());
             return;
         }
         viewHolder.download_button.setVisibility(View.VISIBLE);
@@ -1650,12 +1723,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
         final DownloadableFile file = activity.xmppConnectionService.getFileBackend().getFile(message);
         if (file != null && !file.exists() && !message.isFileDeleted()) {
-            new Thread(new markFileDeletedFinisher(message, activity)).start();
-            if (message.hasFileOnRemoteHost()) {
-                displayDownloadableMessage(viewHolder, message, activity.getString(R.string.download_x_file, UIHelper.getFileDescriptionString(activity, message)), darkBackground, type);
-            } else {
-                displayInfoMessage(viewHolder, activity.getString(R.string.file_deleted), darkBackground, message);
-            }
+            displayFilesystemMissingAttachment(viewHolder, message, darkBackground, type,
+                    message.hasFileOnRemoteHost());
             return;
         }
 
@@ -2012,7 +2081,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             final String body = message.getBody() == null ? "" : message.getBody().trim();
             final boolean showDescription = description != null
                     && !description.trim().isEmpty()
-                    && !description.trim().equals(body);
+                    && !description.trim().equals(body)
+                    && !isTechnicalFileDescription(description, message);
             if (showDescription) {
                 viewHolder.fileDescription.setVisibility(View.VISIBLE);
                 viewHolder.fileDescription.setText(description.trim());
@@ -2330,10 +2400,10 @@ public class MessageAdapter extends ArrayAdapter<Message> {
                 /* todo why should we mark a file as deleted? --> causing strange side effects
                 if (!activity.xmppConnectionService.getFileBackend().getFile(message).exists() && !message.isFileDeleted()) {
                     new Thread(new markFileDeletedFinisher(message, activity)).start();
-                    displayInfoMessage(viewHolder, activity.getString(R.string.file_deleted), darkBackground, message);
+                    displayInfoMessage(viewHolder, FileAccessDiagnostics.getMessage(activity, file), darkBackground, message);
                 }*/
                 if (message.isFileDeleted() && message.hasFileOnRemoteHost()) {
-                    displayDownloadableMessage(viewHolder, message, activity.getString(R.string.download_x_file, UIHelper.getFileDescriptionString(activity, message)), darkBackground, type);
+                    displayDownloadableMessage(viewHolder, message, activity.getString(R.string.download_again_x_file, UIHelper.getFileDescriptionString(activity, message)), darkBackground, type);
                 } else {
                     if (checkFileExistence(message, view, viewHolder)) {
                         new Thread(new markFileExistingFinisher(message, activity)).start();

@@ -174,6 +174,8 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
 
     public static final String ATTRIBUTE_NOTIFY_REPLIES = "notify_replies";
     public static final String ATTRIBUTE_LAST_CLEAR_HISTORY = "last_clear_history";
+    /** XEP-0490 cursor for this chat, kept even when the anchor message is not loaded. */
+    public static final String ATTRIBUTE_DISPLAY_STATE = "display_state";
     public static final String ATTRIBUTE_FORMERLY_PRIVATE_NON_ANONYMOUS = "formerly_private_non_anonymous";
     public static final String ATTRIBUTE_PINNED_ON_TOP = "pinned_on_top";
     static final String ATTRIBUTE_MUC_PASSWORD = "muc_password";
@@ -2200,6 +2202,28 @@ public class Conversation extends AbstractEntity implements Blockable, Comparabl
 
     public void setDisplayState(final String stanzaId) {
         this.displayState = stanzaId;
+    }
+
+    /**
+     * Persists the MDS cursor in the conversation attributes so it survives a restart. The anchor
+     * message may not be in memory at this point, so the value can not be derived from the
+     * messages alone.
+     */
+    public void setPersistedDisplayState(final String stanzaId) {
+        this.displayState = stanzaId;
+        setAttribute(ATTRIBUTE_DISPLAY_STATE, stanzaId);
+    }
+
+    public boolean restorePersistedDisplayState() {
+        if (this.displayState != null) {
+            return false;
+        }
+        final String persisted = getAttribute(ATTRIBUTE_DISPLAY_STATE);
+        if (persisted == null || persisted.isEmpty()) {
+            return false;
+        }
+        this.displayState = persisted;
+        return true;
     }
 
     public String getDisplayState() {

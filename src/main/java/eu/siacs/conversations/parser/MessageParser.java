@@ -453,8 +453,13 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                 }
             }
         } else if (Config.MESSAGE_DISPLAYED_SYNCHRONIZATION
-                && Namespace.MDS_DISPLAYED.equals(node)
-                && account.getJid().asBareJid().equals(from)) {
+                && Namespace.MDS_DISPLAYED.equals(node)) {
+            if (!account.getJid().asBareJid().equals(from)) {
+                Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                        + ": ignoring mds notification from " + from);
+                return;
+            }
+            Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": mds notification received");
             final Element item = items.findChild("item");
             mXmppConnectionService.processMdsItem(account, item);
         } else {
@@ -873,13 +878,20 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
             }
             final boolean conversationMultiMode = conversation.getMode() == Conversation.MODE_MULTI;
 
-            if (serverMsgId == null) {
-                serverMsgId = extractStanzaId(packet, isTypeGroupChat, conversation);
-                if (serverMsgId == null && isTypeGroupChat && packet.getId() != null) {
-                    // MUC services rewrite <id/> and often omit <stanza-id/> entirely. That
-                    // reflected id is what other clients (e.g. Psi) use in <replace id='...'/>.
-                    serverMsgId = packet.getId();
+            if (serverMsgId == null || query != null) {
+                // XEP-0490 addresses a message by the <stanza-id/> assigned by the room / our
+                // server, while a MAM <result id/> is only the archive UID; servers may use
+                // different values for the two. Prefer the stanza-id so an MDS cursor published
+                // by another client can be matched even for messages replayed from the archive.
+                final String stanzaId = extractStanzaId(packet, isTypeGroupChat, conversation);
+                if (stanzaId != null) {
+                    serverMsgId = stanzaId;
                 }
+            }
+            if (serverMsgId == null && isTypeGroupChat && packet.getId() != null) {
+                // MUC services rewrite <id/> and often omit <stanza-id/> entirely. That
+                // reflected id is what other clients (e.g. Psi) use in <replace id='...'/>.
+                serverMsgId = packet.getId();
             }
 
             if (selfAddressed) {
@@ -1347,6 +1359,12 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                     message.markUnread();
                     notify = true;
                 }
+            }
+
+            // An MDS notification can arrive before the message it points at. This runs after the
+            // unread marking above so a message already read elsewhere stays read (and silent).
+            if (mXmppConnectionService.applyDisplayStateIfReached(conversation, message)) {
+                notify = false;
             }
 
             if (message.getEncryption() == Message.ENCRYPTION_PGP && conversation.getAccount() != null) {

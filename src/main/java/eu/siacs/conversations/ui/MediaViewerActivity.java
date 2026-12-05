@@ -55,6 +55,7 @@ import eu.siacs.conversations.databinding.ActivityMediaViewerBinding;
 import eu.siacs.conversations.persistance.FileBackend;
 import eu.siacs.conversations.ui.util.Rationals;
 import eu.siacs.conversations.utils.Compatibility;
+import eu.siacs.conversations.utils.FileAccessDiagnostics;
 import eu.siacs.conversations.utils.MimeUtils;
 import me.drakeet.support.toast.ToastCompat;
 
@@ -218,7 +219,7 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
                                 finish();
                             }
                         } else {
-                            ToastCompat.makeText(MediaViewerActivity.this, getString(R.string.file_deleted), ToastCompat.LENGTH_SHORT).show();
+                            ToastCompat.makeText(MediaViewerActivity.this, FileAccessDiagnostics.getMessage(MediaViewerActivity.this, mFile), ToastCompat.LENGTH_SHORT).show();
                         }
                     }
                 }
@@ -243,7 +244,7 @@ public class MediaViewerActivity extends XmppActivity implements AudioManager.On
                                 finish();
                             }
                         } else {
-                            ToastCompat.makeText(MediaViewerActivity.this, getString(R.string.file_deleted), ToastCompat.LENGTH_SHORT).show();
+                            ToastCompat.makeText(MediaViewerActivity.this, FileAccessDiagnostics.getMessage(MediaViewerActivity.this, mFile), ToastCompat.LENGTH_SHORT).show();
                         }
                     }
                 }

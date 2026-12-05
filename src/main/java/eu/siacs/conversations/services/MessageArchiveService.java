@@ -21,6 +21,7 @@ import eu.siacs.conversations.generator.AbstractGenerator;
 import eu.siacs.conversations.xml.Element;
 import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.OnAdvancedStreamFeaturesLoaded;
+import eu.siacs.conversations.xmpp.XmppConnection;
 import eu.siacs.conversations.xmpp.mam.MamReference;
 import eu.siacs.conversations.xmpp.stanzas.IqPacket;
 import eu.siacs.conversations.xmpp.stanzas.MessagePacket;
@@ -297,19 +298,23 @@ public class MessageArchiveService implements OnAdvancedStreamFeaturesLoaded {
         if (conversation != null) {
             conversation.sort();
             conversation.setHasMessagesLeftOnServer(!done);
-            final var displayState = conversation.getDisplayState();
-            if (displayState != null) {
-                mXmppConnectionService.markReadUpToStanzaId(conversation, displayState);
-            }
+            mXmppConnectionService.applyDisplayState(conversation);
         } else {
             for (final Conversation tmp : this.mXmppConnectionService.getConversations()) {
                 if (tmp.getAccount() == query.getAccount()) {
                     tmp.sort();
-                    final var displayState = tmp.getDisplayState();
-                    if (displayState != null) {
-                        mXmppConnectionService.markReadUpToStanzaId(tmp, displayState);
-                    }
+                    mXmppConnectionService.applyDisplayState(tmp);
                 }
+            }
+            // Account-wide catch-up just finished: another device may have read chats while we
+            // were offline, and their MDS pushes were not delivered to us.
+            final Account account = query.getAccount();
+            final XmppConnection connection = account == null ? null : account.getXmppConnection();
+            if (account != null
+                    && account.getStatus() == Account.State.ONLINE
+                    && connection != null
+                    && connection.getFeatures().mds()) {
+                mXmppConnectionService.fetchMessageDisplayedSynchronization(account);
             }
         }
         if (query.hasCallback()) {

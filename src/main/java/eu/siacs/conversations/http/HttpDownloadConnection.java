@@ -80,11 +80,10 @@ public class HttpDownloadConnection implements Transferable {
     public void init(boolean interactive) {
         final Message.FileParams fileParams = message.getFileParams();
         if (message.isFileDeleted()) {
-            if (message.getType() == Message.TYPE_PRIVATE_FILE) {
-                message.setType(Message.TYPE_PRIVATE);
-            } else if (message.isFileOrImage()) {
-                message.setType(Message.TYPE_TEXT);
-            }
+            // The file is gone from local storage, but the message itself is still an attachment:
+            // keep TYPE_IMAGE / TYPE_FILE so the chat keeps its preview/download affordances.
+            // Downgrading to TYPE_TEXT used to lose the remote URL and made a re-download
+            // impossible after the local copy disappeared.
             message.setFileDeleted(false);
             mXmppConnectionService.updateMessage(message);
         }

@@ -15,6 +15,7 @@ import eu.siacs.conversations.R;
 import eu.siacs.conversations.entities.DownloadableFile;
 import eu.siacs.conversations.persistance.FileBackend;
 import eu.siacs.conversations.ui.MediaViewerActivity;
+import eu.siacs.conversations.utils.FileAccessDiagnostics;
 import eu.siacs.conversations.utils.MimeUtils;
 import me.drakeet.support.toast.ToastCompat;
 
@@ -77,7 +78,7 @@ public class ViewUtil {
 
     public static void view(Context context, DownloadableFile file) {
         if (!file.exists()) {
-            ToastCompat.makeText(context, R.string.file_deleted, ToastCompat.LENGTH_SHORT).show();
+            ToastCompat.makeText(context, FileAccessDiagnostics.getMessage(context, file), ToastCompat.LENGTH_SHORT).show();
             return;
         }
         String mime = file.getMimeType();

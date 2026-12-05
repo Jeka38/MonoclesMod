@@ -205,9 +205,11 @@ import eu.siacs.conversations.ui.interfaces.OnSearchResultsAvailable;
 import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.ConversationsFileObserver;
 import eu.siacs.conversations.utils.FileUtils;
+import eu.siacs.conversations.utils.FileAccessDiagnostics;
 import eu.siacs.conversations.utils.CryptoHelper;
 import eu.siacs.conversations.utils.EasyOnboardingInvite;
 import eu.siacs.conversations.utils.ExceptionHelper;
+import eu.siacs.conversations.utils.JidHelper;
 import eu.siacs.conversations.utils.MimeUtils;
 import eu.siacs.conversations.xml.Namespace;
 import eu.siacs.conversations.utils.PhoneHelper;
@@ -467,6 +469,39 @@ public class XmppConnectionService extends Service {
     // note changes that arrived before the collection had been fetched; see mutateNotes()
     private final Map<String, List<NoteMutation>> mPendingNoteMutations = new HashMap<>();
     private final Set<String> mNotesFetchInFlight = new HashSet<>();
+    /** Conversations for which we already pulled history to resolve an MDS anchor. */
+    private final Set<String> mdsFetchRequested = new HashSet<>();
+    /** MDS items seen before their conversation existed: chat JID -> {item id, stanza-id}. */
+    private final Map<String, String[]> pendingMds = new HashMap<>();
+    /** Last time we re-read the MDS node per account, to avoid hammering it. */
+    private final Map<String, Long> lastMdsFetch = new HashMap<>();
+
+    /**
+     * Re-reads the MDS node unless it was fetched very recently. Call this whenever a chat becomes
+     * visible: PEP pushes are not guaranteed (background/CSI, or a server that drops them), so the
+     * displayed state must also be pullable on demand.
+     */
+    public void requestMdsRefresh(final Account account) {
+        if (account == null || Config.MESSAGE_DISPLAYED_SYNCHRONIZATION == false) {
+            return;
+        }
+        final XmppConnection connection = account.getXmppConnection();
+        if (account.getStatus() != Account.State.ONLINE
+                || connection == null
+                || !connection.getFeatures().mds()) {
+            return;
+        }
+        final String key = account.getUuid();
+        final long now = SystemClock.elapsedRealtime();
+        synchronized (lastMdsFetch) {
+            final Long last = lastMdsFetch.get(key);
+            if (last != null && now - last < 5000) {
+                return;
+            }
+            lastMdsFetch.put(key, now);
+        }
+        fetchMessageDisplayedSynchronization(account);
+    }
 
     private final Object LISTENER_LOCK = new Object();
     public final Set<String> FILENAMES_TO_IGNORE_DELETION = new HashSet<>();
@@ -477,9 +512,16 @@ public class XmppConnectionService extends Service {
         @Override
         public void onBind(final Account account) {
             synchronized (mInProgressAvatarFetches) {
+                final String prefix = account.getJid().asBareJid() + "_";
                 for (Iterator<String> iterator = mInProgressAvatarFetches.iterator(); iterator.hasNext(); ) {
                     final String KEY = iterator.next();
-                    if (KEY.startsWith(account.getJid().asBareJid() + "_")) {
+                    if (KEY.startsWith(prefix)) {
+                        iterator.remove();
+                    }
+                }
+                for (Iterator<String> iterator = mOmittedPepAvatarFetches.iterator(); iterator.hasNext(); ) {
+                    final String KEY = iterator.next();
+                    if (KEY.startsWith(prefix)) {
                         iterator.remove();
                     }
                 }
@@ -514,7 +556,9 @@ public class XmppConnectionService extends Service {
                 fetchBookmarks(account);
             }
             fetchNotes(account);
-
+            sendPresence(account);
+            // MDS must be read after initial presence: PEP notifications are only delivered to
+            // resources the server considers interested (and some servers reject an early lookup).
             if (connection != null && connection.getFeatures().mds()) {
                 fetchMessageDisplayedSynchronization(account);
             } else {
@@ -533,7 +577,6 @@ public class XmppConnectionService extends Service {
             } else {
                 trackOfflineMessageRetrieval = true;
             }
-            sendPresence(account);
             account.getXmppConnection().trackOfflineMessageRetrieval(trackOfflineMessageRetrieval);
             if (mPushManagementService.available(account)) {
                 mPushManagementService.registerPushTokenOnServer(account);
@@ -569,6 +612,11 @@ public class XmppConnectionService extends Service {
                 if (account.setShowErrorNotification(true)) {
                     databaseBackend.updateAccount(account);
                 }
+                // PEP can push the last avatar item when we send initial presence, but that push
+                // is not guaranteed and a vcard-temp-only avatar has no item at all. A freshly
+                // added account has no local avatar, so ask the server instead of showing a
+                // letter tile forever.
+                fetchOwnAvatarIfNeeded(account);
                 mMessageArchiveService.executePendingQueries(account);
                 if (connection != null && connection.getFeatures().csi()) {
                     if (checkListeners()) {
@@ -1991,6 +2039,7 @@ public class XmppConnectionService extends Service {
             }
             final File file = fileBackend.getFileForPath(filePath.path);
             if (file != null && filePath.setFileDeleted(!file.exists())) {
+                FileAccessDiagnostics.diagnose(this, file);
                 changed.add(filePath);
             }
         }
@@ -2800,22 +2849,29 @@ public class XmppConnectionService extends Service {
         });
     }
 
-    private void fetchMessageDisplayedSynchronization(final Account account) {
+    public void fetchMessageDisplayedSynchronization(final Account account) {
         Log.d(Config.LOGTAG, account.getJid() + ": retrieve mds");
-        final var retrieve = mIqGenerator.retrieveMds();
+        final var retrieve = mIqGenerator.retrieveMds(account.getJid());
         sendIqPacket(
                 account,
                 retrieve,
                 (a, response) -> {
                     if (response.getType() != IqPacket.TYPE.RESULT) {
+                        Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                                + ": mds fetch failed: " + response.getType()
+                                + " " + response.getErrorCondition());
                         return;
                     }
                     final var pubSub = response.findChild("pubsub", Namespace.PUBSUB);
                     final Element items = pubSub == null ? null : pubSub.findChild("items");
                     if (items == null
                             || !Namespace.MDS_DISPLAYED.equals(items.getAttribute("node"))) {
+                        Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                                + ": mds fetch returned no usable items node");
                         return;
                     }
+                    Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                            + ": mds fetch returned " + items.getChildren().size() + " item(s)");
                     for (final Element child : items.getChildren()) {
                         if ("item".equals(child.getName())) {
                             processMdsItem(account, child);
@@ -2829,25 +2885,246 @@ public class XmppConnectionService extends Service {
         final Jid jid =
                 item == null ? null : InvalidJid.getNullForInvalid(item.getAttributeAsJid("id"));
         if (jid == null) {
+            Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": mds item without a usable id");
             return;
         }
         final Element displayed = item.findChild("displayed", Namespace.MDS_DISPLAYED);
         final Element stanzaId =
                 displayed == null ? null : displayed.findChild("stanza-id", Namespace.STANZA_IDS);
         final String id = stanzaId == null ? null : stanzaId.getAttribute("id");
-        final Conversation conversation = find(account, jid);
-        if (id != null && conversation != null) {
-            conversation.setDisplayState(id);
-            markReadUpToStanzaId(conversation, id);
+        if (id == null || id.isEmpty()) {
+            Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                    + ": mds item for " + jid + " has no stanza-id");
+            return;
         }
+        final Conversation conversation = resolveMdsConversation(account, jid);
+        if (conversation == null) {
+            Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                    + ": mds item for " + jid + " matches no conversation");
+            // The item may arrive before the conversation exists (first sync, restore window).
+            // Keep the cursor so it is applied once the chat shows up.
+            pendingMds.put(jid.asBareJid().toString(),
+                    new String[]{item.getAttribute("id"), id});
+            return;
+        }
+        // XEP-0490: for a room the stanza-id is the one injected by the room, for every other
+        // chat the one injected by our own server. A mismatching issuer means the item does not
+        // describe this conversation (or was tampered with); a missing 'by' is tolerated.
+        final Jid by = stanzaId == null
+                ? null
+                : InvalidJid.getNullForInvalid(stanzaId.getAttributeAsJid("by"));
+        if (by != null && !isExpectedMdsIssuer(account, conversation, by.asBareJid())) {
+            Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                    + ": ignoring mds item for " + jid + " with wrong issuer " + by);
+            return;
+        }
+        Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                + ": applying mds item for " + conversation.getJid() + " up to " + id);
+        conversation.setPersistedDisplayState(id);
+        updateConversation(conversation);
+        applyDisplayState(conversation);
+    }
+
+    /**
+     * Resolves the conversation an MDS item belongs to. The item id is the bare room JID for a
+     * group chat, the bare contact JID for a 1:1 chat and the full participant JID for a private
+     * message inside a group chat.
+     */
+    private Conversation resolveMdsConversation(final Account account, final Jid jid) {
+        if (jid.isFullJid()) {
+            // A full JID is only used for a private message inside a group chat. Never fall back
+            // to the room itself: marking the whole room read from a PM item would be wrong.
+            return findMucPrivateConversation(account, jid);
+        }
+        return find(account, jid);
+    }
+
+    /** Finds the dedicated MUC private-message thread for a full occupant JID. */
+    private Conversation findMucPrivateConversation(final Account account, final Jid fullJid) {
+        return find(account, fullJid.asBareJid(), fullJid);
+    }
+
+    private static boolean isExpectedMdsIssuer(
+            final Account account, final Conversation conversation, final Jid issuer) {
+        // XEP-0490: a group chat (and a private message sent through a room) carries the stanza-id
+        // assigned by the room; every other chat carries the one assigned by our own server.
+        // Accept either issuer for a conversation, the item id already scopes the chat.
+        return account.getJid().asBareJid().equals(issuer)
+                || conversation.getJid().asBareJid().equals(issuer);
+    }
+
+    /**
+     * Applies the persisted displayed state to the messages we currently have. If the anchor is
+     * still missing this pulls history once per anchor; the request guard prevents a query loop
+     * for a cursor that never appears in the archive.
+     */
+    public void applyDisplayState(final Conversation conversation) {
+        final String displayState = conversation == null ? null : conversation.getDisplayState();
+        if (displayState == null) {
+            return;
+        }
+        markReadUpToStanzaId(conversation, displayState);
     }
 
     public void markReadUpToStanzaId(final Conversation conversation, final String stanzaId) {
         final Message message = conversation.findMessageWithServerMsgId(stanzaId);
-        if (message == null) { // do we want to check if isRead?
+        if (message != null) {
+            synchronized (mdsFetchRequested) {
+                mdsFetchRequested.remove(conversation.getUuid() + "/" + stanzaId);
+            }
+            markReadUpTo(conversation, message);
             return;
         }
-        markReadUpTo(conversation, message);
+        Log.d(Config.LOGTAG, conversation.getJid().asBareJid()
+                + ": mds anchor " + stanzaId + " not in memory, looking in database");
+        // The anchor may be older than the page currently in memory. The lookup is a database
+        // read, so keep it off the stanza reader thread.
+        mDatabaseReaderExecutor.execute(() -> {
+            final Message archived = loadMessageWithServerMsgId(conversation, stanzaId);
+            if (archived != null) {
+                Log.d(Config.LOGTAG, conversation.getJid().asBareJid()
+                        + ": mds anchor " + stanzaId + " found in database");
+                synchronized (mdsFetchRequested) {
+                    mdsFetchRequested.remove(conversation.getUuid() + "/" + stanzaId);
+                }
+                markReadUpTo(conversation, archived);
+            } else {
+                Log.d(Config.LOGTAG, conversation.getJid().asBareJid()
+                        + ": mds anchor " + stanzaId + " unknown, requesting history");
+                // Not even archived locally; displayState stays for a later retry.
+                requestMessagesForDisplayState(conversation);
+            }
+        });
+    }
+
+    private Message loadMessageWithServerMsgId(final Conversation conversation, final String stanzaId) {
+        final Map<String, Message> found =
+                databaseBackend.getMessageFuzzyIds(conversation, Collections.singleton(stanzaId));
+        for (final Message message : found.values()) {
+            if (stanzaId.equals(message.getServerMsgId())
+                    && conversation.getUuid().equals(message.getConversationUuid())) {
+                if (conversation.findMessageWithServerMsgId(stanzaId) == null) {
+                    conversation.add(message);
+                    conversation.sort();
+                }
+                return message;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The MDS anchor can point at a message this device has not received or restored yet (the
+     * other client read further than us, or only the last page is in memory). Pull the archive so
+     * the anchor eventually shows up; the query finalizer re-applies the stored display state.
+     */
+    private void requestMessagesForDisplayState(final Conversation conversation) {
+        final Account account = conversation == null ? null : conversation.getAccount();
+        if (account == null || account.getStatus() != Account.State.ONLINE) {
+            return;
+        }
+        // Only try once per conversation and anchor; an anchor that is not in the archive would
+        // otherwise trigger a query every time a display state is re-applied.
+        final String key = conversation.getUuid() + "/" + conversation.getDisplayState();
+        synchronized (mdsFetchRequested) {
+            if (!mdsFetchRequested.add(key)) {
+                return;
+            }
+        }
+        final XmppConnection connection = account.getXmppConnection();
+        if (connection == null || getMessageArchiveService().isCatchingUp(conversation)) {
+            synchronized (mdsFetchRequested) {
+                mdsFetchRequested.remove(key);
+            }
+            return;
+        }
+        if (conversation.getMode() == Conversation.MODE_MULTI) {
+            final Conversation archive = findArchiveConversation(conversation);
+            if (archive == null || !archive.getMucOptions().mamSupport()) {
+                clearDisplayStateRequest(conversation);
+                return;
+            }
+            Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                    + ": requesting mam to resolve mds state for " + conversation.getJid());
+            if (conversation.hasPermanentCounterpart()) {
+                // A PM thread has no disco of its own; ask the parent room's archive but keep the
+                // occupant filter so only this thread's rows are fetched.
+                getMessageArchiveService().query(
+                        conversation,
+                        archive,
+                        conversation.getLastMessageTransmitted(),
+                        0,
+                        true);
+            } else {
+                getMessageArchiveService().catchupMUC(conversation);
+            }
+        } else if (connection.getFeatures().mam()) {
+            Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                    + ": requesting mam to resolve mds state for " + conversation.getJid());
+            getMessageArchiveService().query(conversation);
+        } else {
+            clearDisplayStateRequest(conversation);
+        }
+    }
+
+    private void clearDisplayStateRequest(final Conversation conversation) {
+        if (conversation == null) {
+            return;
+        }
+        synchronized (mdsFetchRequested) {
+            mdsFetchRequested.remove(conversation.getUuid() + "/" + conversation.getDisplayState());
+        }
+    }
+
+    /** Applies an MDS item that arrived before its conversation existed. */
+    private void applyPendingMds(final Conversation conversation) {
+        if (conversation == null) {
+            return;
+        }
+        final String[] pending;
+        synchronized (pendingMds) {
+            pending = pendingMds.remove(conversation.getJid().asBareJid().toString());
+        }
+        if (pending == null) {
+            return;
+        }
+        final Jid itemId = InvalidJid.getNullForInvalid(JidHelper.parseOrFallbackToInvalid(pending[0]));
+        if (itemId == null) {
+            return;
+        }
+        final Conversation target = resolveMdsConversation(conversation.getAccount(), itemId);
+        if (target == null) {
+            return;
+        }
+        Log.d(Config.LOGTAG, conversation.getAccount().getJid().asBareJid()
+                + ": applying deferred mds item for " + target.getJid() + " up to " + pending[1]);
+        target.setPersistedDisplayState(pending[1]);
+        updateConversation(target);
+        applyDisplayState(target);
+    }
+
+    /**
+     * Applies the persisted displayed state if {@code message} is (or is past) the stored anchor.
+     * Needed because an MDS notification and the message it refers to can arrive in either order.
+     */
+    public boolean applyDisplayStateIfReached(final Conversation conversation, final Message message) {
+        if (conversation == null || message == null) {
+            return false;
+        }
+        final String displayState = conversation.getDisplayState();
+        if (displayState == null) {
+            return false;
+        }
+        if (displayState.equals(message.getServerMsgId())) {
+            Log.d(Config.LOGTAG, conversation.getJid().asBareJid()
+                    + ": mds anchor " + displayState + " arrived, marking read");
+            synchronized (mdsFetchRequested) {
+                mdsFetchRequested.remove(conversation.getUuid() + "/" + displayState);
+            }
+            markReadUpTo(conversation, message);
+            return true;
+        }
+        return false;
     }
 
     public void markReadUpTo(final Conversation conversation, final Message message) {
@@ -3218,6 +3495,11 @@ public class XmppConnectionService extends Service {
         conversation.addAll(0, databaseBackend.getMessages(conversation, Config.PAGE_SIZE));
         conversation.findUnsentTextMessages(message -> markMessage(message, Message.STATUS_WAITING));
         conversation.findUnreadMessagesAndCalls(mNotificationService::pushFromBacklog);
+        // The MDS cursor is kept in the conversation attributes: MDS is fetched early in onBind,
+        // long before the messages are restored, and the anchor may only be on a later page.
+        conversation.restorePersistedDisplayState();
+        applyDisplayState(conversation);
+        applyPendingMds(conversation);
     }
 
     public void loadPhoneContacts() {
@@ -3626,6 +3908,8 @@ public class XmppConnectionService extends Service {
                     c.addAll(0, databaseBackend.getMessages(c, Config.PAGE_SIZE));
                     updateConversationUi();
                     c.messagesLoaded.set(true);
+                    // the display state may have been set by MDS before these rows were loaded
+                    applyDisplayState(c);
                 }
                 if (account.getXmppConnection() != null
                         && !keepArchived
@@ -4315,6 +4599,11 @@ public class XmppConnectionService extends Service {
                 final XmppConnection connection = account.getXmppConnection();
                 if (connection != null && connection.getFeatures().csi()) {
                     connection.sendActive();
+                }
+                // While we were inactive the server may have queued (or dropped) MDS pushes from
+                // other clients. Re-read the node so chats read elsewhere become read here too.
+                if (connection != null && connection.getFeatures().mds()) {
+                    requestMdsRefresh(account);
                 }
             }
         }
@@ -5444,7 +5733,7 @@ public class XmppConnectionService extends Service {
             Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": skipping republication of avatar because pep is broken");
             return;
         }
-        IqPacket packet = this.mIqGenerator.retrieveAvatarMetaData(null);
+        IqPacket packet = this.mIqGenerator.retrieveAvatarMetaData(account.getJid().asBareJid());
         this.sendIqPacket(account, packet, new OnIqPacketReceived() {
 
             private Avatar parseAvatar(IqPacket packet) {
@@ -5488,7 +5777,10 @@ public class XmppConnectionService extends Service {
     }
 
     public void fetchAvatar(Account account, final Avatar avatar, final UiCallback<Avatar> callback) {
-        if (databaseBackend.isBlockedMedia(avatar.cid())) {
+        // A vCard avatar without a presence hash has no SHA-1 yet (it is calculated from the
+        // BINVAL once the vCard arrives), so it has no CID either.
+        final Cid cid = avatar.cid();
+        if (cid != null && databaseBackend.isBlockedMedia(cid)) {
             if (callback != null) callback.error(0, null);
             return;
         }
@@ -5564,27 +5856,38 @@ public class XmppConnectionService extends Service {
     }
 
     private void fetchAvatarVcard(final Account account, final Avatar avatar, final UiCallback<Avatar> callback) {
+        final String fetchKey = generateFetchKey(account, avatar);
         IqPacket packet = this.mIqGenerator.retrieveVcardAvatar(avatar);
         this.sendIqPacket(account, packet, new OnIqPacketReceived() {
             @Override
             public void onIqPacketReceived(Account account, IqPacket packet) {
                 final boolean previouslyOmittedPepFetch;
                 synchronized (mInProgressAvatarFetches) {
-                    final String KEY = generateFetchKey(account, avatar);
-                    mInProgressAvatarFetches.remove(KEY);
-                    previouslyOmittedPepFetch = mOmittedPepAvatarFetches.remove(KEY);
+                    mInProgressAvatarFetches.remove(fetchKey);
+                    previouslyOmittedPepFetch = mOmittedPepAvatarFetches.remove(fetchKey);
                 }
                 if (packet.getType() == IqPacket.TYPE.RESULT) {
                     Element vCard = findVCardTemp(packet);
-                    Element photo = vCard != null ? vCard.findChild("PHOTO") : null;
-                    String image = photo != null ? photo.findChildContent("BINVAL") : null;
-                    if (image != null && image.trim().startsWith("data:")) {
-                        image = VCard.parse(vCard).photoBase64;
-                    } else if (image != null) {
-                        image = image.replaceAll("\\s", "");
-                    }
+                    // The parser also handles a data: URI inside BINVAL/URI and strips whitespace,
+                    // which is what several servers return for vcard-temp photos.
+                    final String image = vCard == null ? null : VCard.parse(vCard).photoBase64;
                     if (image != null && !image.isEmpty()) {
                         avatar.image = image;
+                        if (avatar.sha1sum == null) {
+                            // When we fetch our own vCard there is no XEP-0153 presence hash to
+                            // validate against. Derive the SHA-1 from the photo so save() can
+                            // cache it under the correct filename instead of rejecting it.
+                            final Avatar hashed = Avatar.fromVCardPhoto(avatar.owner, image);
+                            if (hashed == null) {
+                                Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                                        + ": unable to hash vCard avatar for " + avatar.owner);
+                                if (callback != null) {
+                                    callback.error(0, avatar);
+                                }
+                                return;
+                            }
+                            avatar.sha1sum = hashed.sha1sum;
+                        }
                         if (getFileBackend().save(avatar)) {
                             Log.d(Config.LOGTAG, account.getJid().asBareJid()
                                     + ": successfully fetched vCard avatar for " + avatar.owner + " omittedPep=" + previouslyOmittedPepFetch);
@@ -5632,7 +5935,7 @@ public class XmppConnectionService extends Service {
     }
 
     public void checkForAvatar(Account account, final UiCallback<Avatar> callback) {
-        IqPacket packet = this.mIqGenerator.retrieveAvatarMetaData(null);
+        IqPacket packet = this.mIqGenerator.retrieveAvatarMetaData(account.getJid().asBareJid());
         this.sendIqPacket(account, packet, new OnIqPacketReceived() {
 
             @Override
@@ -5662,6 +5965,85 @@ public class XmppConnectionService extends Service {
                 callback.error(0, null);
             }
         });
+    }
+
+    /**
+     * Loads our own avatar from the server after login. A PEP "last item" push is not guaranteed
+     * (the node may only exist for vcard-temp, or the push may have been lost while the account was
+     * being removed and added again), so a freshly added account can otherwise keep a letter tile
+     * forever even though an avatar is published on the server.
+     */
+    public void fetchOwnAvatarIfNeeded(final Account account) {
+        if (account == null || !isDataSaverDisabled()) {
+            return;
+        }
+        // Do not gate this on the disco result: it may not have arrived yet when we become
+        // online. Servers without PEP simply return an error and we fall back to vcard-temp.
+        Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": checking own avatar on server");
+        sendIqPacket(account, mIqGenerator.retrieveAvatarMetaData(account.getJid().asBareJid()), (a, result) -> {
+            Avatar avatar = null;
+            if (result.getType() == IqPacket.TYPE.RESULT) {
+                final Element pubsub = result.findChild("pubsub", "http://jabber.org/protocol/pubsub");
+                final Element items = pubsub == null ? null : pubsub.findChild("items");
+                if (items != null) {
+                    avatar = Avatar.parseMetadata(items);
+                }
+            }
+            if (avatar == null) {
+                // No PEP avatar: a legacy vCard photo is the only remaining source. Never let it
+                // replace an avatar that is already stored locally and readable.
+                if (a.getAvatar() == null || !getFileBackend().isAvatarCached(a.getAvatar())) {
+                    fetchOwnVcardAvatar(a);
+                }
+                return;
+            }
+            avatar.owner = a.getJid().asBareJid();
+            if (avatar.getFilename().equals(a.getAvatar())
+                    && getFileBackend().isAvatarCached(avatar)) {
+                return;
+            }
+            if (getFileBackend().isAvatarCached(avatar)) {
+                if (a.setAvatar(avatar.getFilename())) {
+                    databaseBackend.updateAccount(a);
+                    notifyAccountAvatarHasChanged(a);
+                }
+                getAvatarService().clear(a);
+                updateAccountUi();
+                updateConversationUi();
+                return;
+            }
+            fetchAvatar(a, avatar, new UiCallback<Avatar>() {
+                @Override
+                public void success(final Avatar object) {
+                }
+
+                @Override
+                public void error(final int errorCode, final Avatar object) {
+                    if (a.getAvatar() == null || !getFileBackend().isAvatarCached(a.getAvatar())) {
+                        fetchOwnVcardAvatar(a);
+                    }
+                }
+
+                @Override
+                public void userInputRequired(final PendingIntent pi, final Avatar object) {
+                }
+
+                @Override
+                public void progress(final int progress) {
+                }
+
+                @Override
+                public void showToast() {
+                }
+            });
+        });
+    }
+
+    private void fetchOwnVcardAvatar(final Account account) {
+        final Avatar avatar = new Avatar();
+        avatar.owner = account.getJid().asBareJid();
+        avatar.origin = Avatar.Origin.VCARD;
+        fetchAvatar(account, avatar, null);
     }
 
     public void notifyAccountAvatarHasChanged(final Account account) {

@@ -8,6 +8,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
@@ -139,41 +140,46 @@ public abstract class AbstractGenerator {
 
     public List<String> getFeatures(Account account) {
         final XmppConnection connection = account.getXmppConnection();
-        final ArrayList<String> features = new ArrayList<>(Arrays.asList(STATIC_FEATURES));
+        final ArrayList<String> additions = new ArrayList<>();
         if (Config.MESSAGE_DISPLAYED_SYNCHRONIZATION) {
-            features.add(Namespace.MDS_DISPLAYED + "+notify");
+            additions.add(Namespace.MDS_DISPLAYED + "+notify");
         }
-        features.add("http://jabber.org/protocol/xhtml-im");
-        features.add("urn:xmpp:bob");
+        additions.add("http://jabber.org/protocol/xhtml-im");
+        additions.add("urn:xmpp:bob");
         if (mXmppConnectionService.confirmMessages()) {
-            features.addAll(Arrays.asList(MESSAGE_CONFIRMATION_FEATURES));
+            additions.addAll(Arrays.asList(MESSAGE_CONFIRMATION_FEATURES));
         }
         if (mXmppConnectionService.allowMessageCorrection()) {
-            features.addAll(Arrays.asList(MESSAGE_CORRECTION_FEATURES));
+            additions.addAll(Arrays.asList(MESSAGE_CORRECTION_FEATURES));
         }
         if (mXmppConnectionService.allowMessageRetraction()) {
-            features.addAll(Arrays.asList(MESSAGE_RETRACTION_FEATURES));
+            additions.addAll(Arrays.asList(MESSAGE_RETRACTION_FEATURES));
         }
         if (Config.supportOmemo()) {
-            features.add(AxolotlService.PEP_DEVICE_LIST_NOTIFY);
+            additions.add(AxolotlService.PEP_DEVICE_LIST_NOTIFY);
         }
         if (!mXmppConnectionService.useTorToConnect() && !account.isOnion() && !mXmppConnectionService.useI2PToConnect() && !account.isI2P()) {
-            features.addAll(Arrays.asList(PRIVACY_SENSITIVE));
-            features.addAll(Arrays.asList(VOIP_NAMESPACES));
-            features.add(Namespace.JINGLE_TRANSPORT_WEBRTC_DATA_CHANNEL);
+            additions.addAll(Arrays.asList(PRIVACY_SENSITIVE));
+            additions.addAll(Arrays.asList(VOIP_NAMESPACES));
+            additions.add(Namespace.JINGLE_TRANSPORT_WEBRTC_DATA_CHANNEL);
         }
         if (Config.supportOtr()) {
-            features.addAll(Arrays.asList(OTR));
+            additions.addAll(Arrays.asList(OTR));
         }
         if (mXmppConnectionService.broadcastLastActivity()) {
-            features.add(Namespace.IDLE);
+            additions.add(Namespace.IDLE);
         }
         if (connection != null && connection.getFeatures().bookmarks2()) {
-            features.add(Namespace.BOOKMARKS2 + "+notify");
+            additions.add(Namespace.BOOKMARKS2 + "+notify");
         } else {
-            features.add(Namespace.BOOKMARKS + "+notify");
+            additions.add(Namespace.BOOKMARKS + "+notify");
         }
-        Collections.sort(features);
-        return features;
+        // A namespace shared by several groups (e.g. jingle-message sits in both the static list
+        // and VOIP_NAMESPACES) must be advertised once; duplicates in disco#info are invalid.
+        final LinkedHashSet<String> features = new LinkedHashSet<>(Arrays.asList(STATIC_FEATURES));
+        features.addAll(additions);
+        final ArrayList<String> result = new ArrayList<>(features);
+        Collections.sort(result);
+        return result;
     }
 }

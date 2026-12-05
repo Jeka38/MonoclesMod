@@ -156,6 +156,17 @@ public class IqGenerator extends AbstractGenerator {
         return retrieve(Namespace.MDS_DISPLAYED, null);
     }
 
+    /**
+     * Reads the MDS node of one account. XEP-0490 keeps the node in the account's own PEP service,
+     * so the request has to be addressed to the bare JID; without 'to' some servers resolve the
+     * query against the server domain and return an empty/error result.
+     */
+    public IqPacket retrieveMds(final Jid accountJid) {
+        final IqPacket packet = retrieve(Namespace.MDS_DISPLAYED, null);
+        packet.setTo(accountJid.asBareJid());
+        return packet;
+    }
+
     public IqPacket publishNick(String nick) {
         final Element item = new Element("item");
         item.setAttribute("id", "current");
@@ -239,7 +250,9 @@ public class IqGenerator extends AbstractGenerator {
 
 
     public IqPacket retrieveAvatarMetaData(final Jid to) {
-        final IqPacket packet = retrieve(Namespace.AVATAR_DATA, null);
+        // XEP-0084 stores the <metadata/> element (the SHA-1 we need) on this node. The
+        // urn:xmpp:avatar:data node only holds the base64 image and has no <metadata/> child.
+        final IqPacket packet = retrieve(Namespace.AVATAR_METADATA, null);
         if (to != null) {
             packet.setTo(to);
         }

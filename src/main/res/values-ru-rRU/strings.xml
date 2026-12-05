@@ -392,6 +392,7 @@
     <string name="download_failed_file_not_found">Загрузка прервана: файл не найден</string>
     <string name="download_failed_server_not_found">Загрузка прервана: сервер не найден</string>
     <string name="download_started">Загрузка начата</string>
+    <string name="download_again_x_file">Скачать %s снова</string>
     <string name="download_x_file">Скачать %s</string>
     <string name="draft">Черновик:</string>
     <string name="easy_invite_share_text">Присоединяйтесь к %1$s и начните общаться со мной: %2$s</string>
@@ -454,6 +455,10 @@
     <string name="file">файл</string>
     <string name="file_copied_to">Файл скопирован в %s</string>
     <string name="file_deleted">Файл удален</string>
+    <string name="file_inaccessible">Файл недоступен</string>
+    <string name="file_inaccessible_no_permission">Нет доступа к файлу</string>
+    <string name="file_inaccessible_no_storage_permission">Разрешение на доступ к хранилищу не выдано</string>
+    <string name="file_inaccessible_direct">Прямой доступ к файлу ограничен</string>
     <string name="file_saved">Файл сохранен</string>
     <string name="file_too_large">Файл слишком большой</string>
     <string name="file_transmission_cancelled">передача файла отменена</string>

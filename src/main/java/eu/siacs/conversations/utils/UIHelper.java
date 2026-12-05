@@ -361,7 +361,7 @@ public class UIHelper {
                     return new Pair<>("", false);
             }
         } else if (message.isFileOrImage() && message.isFileDeleted()) {
-            return new Pair<>(context.getString(R.string.file_deleted), true);
+            return new Pair<>(FileAccessDiagnostics.getMessage(context, context.getFileBackend().getFile(message)), true);
         } else if (message.getEncryption() == Message.ENCRYPTION_PGP) {
             return new Pair<>(context.getString(R.string.pgp_message), true);
         } else if (message.getEncryption() == Message.ENCRYPTION_DECRYPTION_FAILED) {

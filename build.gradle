@@ -29,7 +29,14 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        maven { url "https://jitpack.io" }
+
+        maven {
+            url "https://verve.jfrog.io/artifactory/verve-gradle-release/"
+        }
+
+        maven {
+            url "https://jitpack.io"
+        }
     }
 }
 
@@ -153,8 +160,8 @@ android {
         targetSdkVersion 34
 
         // versionNameSuffix " -beta_(2023-10-26)" // " beta_(XXXX-XX-XX)" // activate for beta versions
-        versionCode 495
-        versionName "1.0.3"
+        versionCode 497
+        versionName "1.0.4"
         //resConfigs "en"
 
         archivesBaseName += "-$versionName"

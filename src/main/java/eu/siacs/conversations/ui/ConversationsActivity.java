@@ -1100,6 +1100,13 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
         super.onResume();
         invalidateActionBarTitle();
         this.mActivityPaused = false;
+        // The chat list is where an unread state becomes visible. PEP pushes are not guaranteed
+        // (background/CSI, or a server that does not deliver them), so pull the MDS node here.
+        if (xmppConnectionService != null) {
+            for (final Account account : xmppConnectionService.getAccounts()) {
+                xmppConnectionService.requestMdsRefresh(account);
+            }
+        }
     }
 
     private void initializeFragments() {
