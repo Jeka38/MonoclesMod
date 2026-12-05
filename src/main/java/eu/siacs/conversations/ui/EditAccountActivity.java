@@ -119,7 +119,8 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
     private boolean mExisting = false;
     private Boolean mForceRegister = null;
     private boolean mUsernameMode = Config.DOMAIN_LOCK != null;
-    private boolean mShowOptions = false;
+    private boolean mConnectionOptionsExpanded = false;
+    private boolean mRestoredConnectionOptionsExpanded = false;
     private boolean useOwnProvider = false;
     private boolean register = false;
     private Account mAccount;
@@ -234,7 +235,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
             int numericPort = 5222;
             final String proxyHost;
             int numericProxyPort = 7777;
-            if (mShowOptions) {
+            if (isConnectionOptionsVisible()) {
                 hostname = CharMatcher.whitespace().removeFrom(binding.hostname.getText());
                 final String port = CharMatcher.whitespace().removeFrom(binding.port.getText());
                 proxyHost =
@@ -286,12 +287,26 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                     }
                 }
             } else {
-                hostname = null;
-                proxyHost = "";
+                // Collapsed spoiler: keep whatever the account already stores instead of reading
+                // the form, whose hostname field falls back to the domain and would therefore
+                // overwrite an empty hostname on every save.
+                final String storedHostname = mAccount == null ? "" : mAccount.getHostname();
+                hostname = storedHostname.isEmpty() ? null : storedHostname;
+                numericPort = mAccount == null ? 5222 : mAccount.getPort();
+                proxyHost =
+                        mAccount == null
+                                ? ""
+                                : Strings.nullToEmpty(mAccount.getKey(Account.KEY_PROXY65_HOST));
+                final String storedProxyPort =
+                        mAccount == null ? null : mAccount.getKey(Account.KEY_PROXY65_PORT);
+                numericProxyPort =
+                        Strings.isNullOrEmpty(storedProxyPort)
+                                ? 7777
+                                : Integer.parseInt(storedProxyPort);
             }
             // The scheme is optional: a bare host gets wss://, an empty field means plain TCP.
-            // These two fields are always visible (they are not part of the hostname/port block),
-            // so read them unconditionally.
+            // The spoiler only hides these fields visually; they keep their values, so read them
+            // regardless of whether it is expanded.
             final String webSocket = WebSocketTransport.normalize(
                     CharMatcher.whitespace().removeFrom(binding.websocket.getText()));
             if (webSocket != null && !isValidWebSocketUrl(webSocket)) {
@@ -718,13 +733,34 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         ColorDrawable previewColor = (ColorDrawable) binding.colorPreview.getBackground();
         return jidEdited() ||
                 !this.mAccount.getPassword().equals(binding.accountPassword.getText().toString()) ||
-                !this.mAccount.getHostname().equals(this.binding.hostname.getText().toString()) ||
                 this.mAccount.getColor(isDarkTheme()) != (previewColor == null ? 0 : previewColor.getColor()) ||
-                !String.valueOf(this.mAccount.getPort()).equals(this.binding.port.getText().toString()) ||
-                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_HOST)).equals(this.binding.proxyHostname.getText().toString())) ||
-                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_PORT)).equals(this.binding.proxyPort.getText().toString())) ||
+                (isConnectionOptionsVisible() && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_HOST)).equals(this.binding.proxyHostname.getText().toString())) ||
+                (isConnectionOptionsVisible() && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_PORT)).equals(this.binding.proxyPort.getText().toString())) ||
+                (isConnectionOptionsVisible() && !Strings.nullToEmpty(this.mAccount.getHostname()).equals(this.binding.hostname.getText().toString())) ||
+                (isConnectionOptionsVisible() && !String.valueOf(this.mAccount.getPort()).equals(this.binding.port.getText().toString())) ||
                 !Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)).equals(this.binding.websocket.getText().toString()) ||
                 !Strings.nullToEmpty(this.mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL)).equals(this.binding.bosh.getText().toString());
+    }
+
+    private boolean isConnectionOptionsVisible() {
+        return mConnectionOptionsExpanded
+                || (binding.connectionOptions.getVisibility() == View.VISIBLE);
+    }
+
+    /**
+     * Shows or hides the "extended connection settings" spoiler. Collapsing it does not clear the
+     * form fields, so saving an account never wipes a transport that is currently hidden.
+     */
+    private void setConnectionOptionsExpanded(final boolean expanded) {
+        this.mConnectionOptionsExpanded = expanded;
+        binding.connectionOptions.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        binding.connectionOptionsChevron.setImageResource(
+                expanded ? R.drawable.ic_expand_less_black_24dp : R.drawable.ic_expand_more_black_24dp);
+        binding.connectionOptionsChevron.setContentDescription(
+                getString(
+                        expanded
+                                ? R.string.account_settings_hide_connection_options
+                                : R.string.account_settings_show_connection_options));
     }
 
     protected boolean jidEdited() {
@@ -771,6 +807,8 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         this.binding.proxyPort.setText("7777");
         this.binding.proxyPort.setOnFocusChangeListener(mEditTextFocusListener);
         this.binding.proxyPort.addTextChangedListener(mTextWatcher);
+        this.binding.connectionOptionsToggle.setOnClickListener(
+                v -> setConnectionOptionsExpanded(!mConnectionOptionsExpanded));
         this.binding.saveButton.setOnClickListener(this.mSaveButtonClickListener);
         this.binding.cancelButton.setOnClickListener(this.mCancelButtonClickListener);
         this.binding.actionEditYourName.setOnClickListener(this::onEditYourNameClicked);
@@ -782,6 +820,9 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         if (savedInstanceState != null && savedInstanceState.getBoolean("showMoreTable")) {
             changeMoreTableVisibility(true);
         }
+        this.mRestoredConnectionOptionsExpanded =
+                savedInstanceState != null
+                        && savedInstanceState.getBoolean("connectionOptionsExpanded", false);
         final OnCheckedChangeListener OnCheckedShowConfirmPassword = (buttonView, isChecked) -> {
             updatePortLayout();
             updateSaveButton();
@@ -961,9 +1002,13 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         SharedPreferences preferences = getPreferences();
         mUseTor = preferences.getBoolean("use_tor", getResources().getBoolean(R.bool.use_tor));
         mUseI2P = QuickConversationsService.isConversations() && preferences.getBoolean("use_i2p", getResources().getBoolean(R.bool.use_i2p));
-        this.mShowOptions = mUseTor || mUseI2P || (preferences.getBoolean("show_connection_options", getResources().getBoolean(R.bool.show_connection_options)));
-        this.binding.namePort.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
-        this.binding.proxyNamePort.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
+        setConnectionOptionsExpanded(
+                mRestoredConnectionOptionsExpanded
+                        || mUseTor
+                        || mUseI2P
+                        || preferences.getBoolean(
+                                "show_connection_options",
+                                getResources().getBoolean(R.bool.show_connection_options)));
         if (mForceRegister != null) {
             this.binding.accountRegisterNew.setVisibility(View.GONE);
         }
@@ -1014,6 +1059,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
             savedInstanceState.putBoolean("existing", mExisting);
             savedInstanceState.putBoolean("initMode", mInitMode);
             savedInstanceState.putBoolean("showMoreTable", binding.serverInfoMore.getVisibility() == View.VISIBLE);
+            savedInstanceState.putBoolean("connectionOptionsExpanded", mConnectionOptionsExpanded);
         }
         super.onSaveInstanceState(savedInstanceState);
     }
@@ -1387,7 +1433,6 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
             }
             this.binding.port.setText("");
             this.binding.port.getEditableText().append(String.valueOf(this.mAccount.getPort()));
-            this.binding.namePort.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
             this.binding.proxyHostname.setText("");
             this.binding.proxyHostname
                     .getEditableText()
@@ -1397,17 +1442,14 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
             this.binding.proxyPort
                     .getEditableText()
                     .append(Strings.isNullOrEmpty(proxyPort) ? "7777" : proxyPort);
-            this.binding.proxyNamePort.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
             this.binding.websocket.setText("");
             this.binding.websocket
                     .getEditableText()
                     .append(Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)));
-            this.binding.websocketLayout.setVisibility(View.VISIBLE);
             this.binding.bosh.setText("");
             this.binding.bosh
                     .getEditableText()
                     .append(Strings.nullToEmpty(this.mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL)));
-            this.binding.boshLayout.setVisibility(View.VISIBLE);
 
         }
 
@@ -1645,7 +1687,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
             if (this.mAccount.errorStatus()) {
                 if (this.mAccount.getStatus() == Account.State.UNAUTHORIZED || this.mAccount.getStatus() == Account.State.DOWNGRADE_ATTACK) {
                     errorLayout = this.binding.accountPasswordLayout;
-                } else if (mShowOptions
+                } else if (isConnectionOptionsVisible()
                         && this.mAccount.getStatus() == Account.State.SERVER_NOT_FOUND
                         && this.binding.hostname.getText().length() > 0) {
                     errorLayout = this.binding.hostnameLayout;
@@ -1698,8 +1740,12 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         if (!lower.startsWith("ws://") && !lower.startsWith("wss://")) {
             return false;
         }
+        // HttpUrl only understands http/https, so swap the scheme before parsing.
+        final String httpUrl = lower.startsWith("wss://")
+                ? "https://" + url.substring("wss://".length())
+                : "http://" + url.substring("ws://".length());
         try {
-            final okhttp3.HttpUrl parsed = okhttp3.HttpUrl.parse(url);
+            final okhttp3.HttpUrl parsed = okhttp3.HttpUrl.parse(httpUrl);
             return parsed != null && parsed.host() != null && !parsed.host().isEmpty();
         } catch (final Exception e) {
             return false;

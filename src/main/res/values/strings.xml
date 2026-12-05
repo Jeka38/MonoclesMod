@@ -568,6 +568,8 @@
     <string name="changelog">Changes</string>
     <string name="account_settings_hostname">Hostname</string>
     <string name="account_settings_port">Port</string>
+    <string name="account_settings_show_connection_options">Extended connection settings</string>
+    <string name="account_settings_hide_connection_options">Hide extended connection settings</string>
     <string name="account_settings_websocket">WebSocket (optional)</string>
     <string name="account_settings_websocket_hint">Leave empty to connect over plain TCP. A bare host like example.org:5283/ws is enough — wss:// is added automatically.</string>
     <string name="not_valid_websocket_url">Enter a valid WebSocket address, e.g. example.org:5283/ws</string>
