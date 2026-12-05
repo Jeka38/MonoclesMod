@@ -1324,6 +1324,10 @@
     <string name="pref_easy_downloader_summary">Automatically download all attachments in public rooms and from strangers instead of showing a button for a manual download.</string>
     <string name="pref_easy_downloader">Automatically download all attachments</string>
     <string name="got_invitation_from">You have been invited by %s to the chat room %s.</string>
+    <string name="muc_invitation_title">Room invitation</string>
+    <string name="muc_invitation_decline">Decline</string>
+    <string name="muc_invitation_add_bookmark">Add to bookmarks</string>
+    <string name="muc_invitation_auto_join">Join automatically</string>
     <string name="a_user">a user</string>
     <string name="pref_memory_management_summary">Show memory usage of media directrory</string>
     <string name="title_memory_management">Memory management</string>

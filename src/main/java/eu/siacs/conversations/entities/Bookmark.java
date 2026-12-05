@@ -261,9 +261,16 @@ public class Bookmark extends Element implements ListItem {
 
     public void setPassword(String password) {
         Element element = this.findChild("password");
-        if (element != null) {
-            element.setContent(password);
+        if (element == null) {
+            // A freshly created bookmark has no <password/> child yet, so adding one is required
+            // instead of silently dropping the password.
+            if (password == null) {
+                return;
+            }
+            element = new Element("password");
+            addChild(element);
         }
+        element.setContent(password);
     }
 
     @Override

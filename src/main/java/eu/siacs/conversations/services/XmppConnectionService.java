@@ -465,6 +465,8 @@ public class XmppConnectionService extends Service {
     private final Set<OnKeyStatusUpdated> mOnKeyStatusUpdated = Collections.newSetFromMap(new WeakHashMap<OnKeyStatusUpdated, Boolean>());
     private final Set<OnJingleRtpConnectionUpdate> onJingleRtpConnectionUpdate = Collections.newSetFromMap(new WeakHashMap<OnJingleRtpConnectionUpdate, Boolean>());
     private final Map<String, PendingMucCaptchaRequest> pendingMucCaptchaRequests = new ConcurrentHashMap<>();
+    private final Set<OnMucInvitationRequested> mOnMucInvitationRequested = Collections.newSetFromMap(new WeakHashMap<OnMucInvitationRequested, Boolean>());
+    private final List<PendingMucInvitation> mPendingMucInvitations = new CopyOnWriteArrayList<>();
     private final List<PendingRosterExchange> mPendingRosterExchanges = new CopyOnWriteArrayList<>();
     // note changes that arrived before the collection had been fetched; see mutateNotes()
     private final Map<String, List<NoteMutation>> mPendingNoteMutations = new HashMap<>();
@@ -4444,6 +4446,147 @@ public class XmppConnectionService extends Service {
         return true;
     }
 
+    public void setOnMucInvitationRequestedListener(final OnMucInvitationRequested listener) {
+        final boolean remainingListeners;
+        synchronized (LISTENER_LOCK) {
+            remainingListeners = checkListeners();
+            if (!this.mOnMucInvitationRequested.add(listener)) {
+                Log.w(Config.LOGTAG, listener.getClass().getName() + " is already registered as OnMucInvitationRequestedListener");
+            }
+        }
+        if (remainingListeners) {
+            switchToForeground();
+        }
+    }
+
+    public void removeOnMucInvitationRequestedListener(final OnMucInvitationRequested listener) {
+        final boolean remainingListeners;
+        synchronized (LISTENER_LOCK) {
+            this.mOnMucInvitationRequested.remove(listener);
+            remainingListeners = checkListeners();
+        }
+        if (remainingListeners) {
+            switchToBackground();
+        }
+    }
+
+    /**
+     * Hands an incoming conference invitation to the foreground UI. Returns {@code false} when no
+     * listener is registered (app in background); the invitation is queued so the dialog can still
+     * be shown once the app is opened.
+     */
+    public boolean displayMucInvitation(
+            final Account account,
+            final Jid room,
+            final String password,
+            final Jid inviter,
+            final String reason,
+            final boolean direct) {
+        final PendingMucInvitation invitation =
+                new PendingMucInvitation(account, room, password, inviter, reason, direct);
+        final List<OnMucInvitationRequested> listeners;
+        synchronized (LISTENER_LOCK) {
+            listeners = threadSafeList(this.mOnMucInvitationRequested);
+        }
+        if (listeners.isEmpty()) {
+            mPendingMucInvitations.add(invitation);
+            return false;
+        }
+        for (final OnMucInvitationRequested listener : listeners) {
+            listener.onMucInvitationRequested(invitation);
+        }
+        return true;
+    }
+
+    /** Puts an invitation the user dismissed without choosing back into the queue. */
+    public void requeueMucInvitation(final PendingMucInvitation invitation) {
+        if (invitation != null && invitation.account != null && invitation.account.isEnabled()) {
+            mPendingMucInvitations.add(invitation);
+        }
+    }
+
+    public List<PendingMucInvitation> drainPendingMucInvitations() {
+        final List<PendingMucInvitation> pending = new ArrayList<>(mPendingMucInvitations);
+        mPendingMucInvitations.clear();
+        return pending;
+    }
+
+    /** Joins the room of an accepted invitation and optionally stores it as a bookmark. */
+    public void acceptMucInvitation(
+            final PendingMucInvitation invitation,
+            final boolean addBookmark,
+            final boolean autoJoin) {
+        final Account account = invitation.account;
+        if (account == null || !account.isEnabled()) {
+            return;
+        }
+        final Conversation conversation =
+                findOrCreateConversation(account, invitation.room, true, false);
+        if (conversation.getMucOptions().online()) {
+            // Already inside the room; nothing to join, but still honour an explicit bookmark.
+            mNotificationService.cancelMucInvitation(invitation.room);
+            if (addBookmark) {
+                bookmarkInvitationRoom(account, conversation, invitation, autoJoin);
+            }
+            updateConversationUi();
+            return;
+        }
+        if (invitation.password != null) {
+            conversation.getMucOptions().setPassword(invitation.password);
+            databaseBackend.updateConversation(conversation);
+        }
+        // The bookmark is added explicitly (and without auto-join) only when the user asked for it,
+        // so following an invite never silently subscribes the room.
+        if (addBookmark) {
+            bookmarkInvitationRoom(account, conversation, invitation, autoJoin);
+        }
+        mNotificationService.cancelMucInvitation(invitation.room);
+        joinMuc(conversation);
+        updateConversationUi();
+    }
+
+    private void bookmarkInvitationRoom(
+            final Account account,
+            final Conversation conversation,
+            final PendingMucInvitation invitation,
+            final boolean autoJoin) {
+        final Bookmark existing = account.getBookmark(invitation.room);
+        if (existing != null) {
+            // The dialog shows the current state, so this writes back whatever the user chose.
+            if (existing.autojoin() != autoJoin) {
+                existing.setAutojoin(autoJoin);
+                createBookmark(account, existing);
+            }
+            return;
+        }
+        final Bookmark bookmark = new Bookmark(account, invitation.room.asBareJid());
+        // Auto-join is opt-in through the invitation dialog, not a silent side effect.
+        bookmark.setAutojoin(autoJoin);
+        if (invitation.password != null) {
+            bookmark.setPassword(invitation.password);
+        }
+        createBookmark(account, bookmark);
+        bookmark.setConversation(conversation);
+    }
+
+    /** Declines a mediated invitation so the inviter learns about it (XEP-0045 decline). */
+    public void declineMucInvitation(final PendingMucInvitation invitation) {
+        final Account account = invitation.account;
+        // A direct (jabber:x:conference) invite has no mediated decline; just drop it.
+        if (account == null || invitation.inviter == null || invitation.direct) {
+            mNotificationService.cancelMucInvitation(invitation.room);
+            return;
+        }
+        final MessagePacket packet = new MessagePacket();
+        packet.setTo(invitation.room.asBareJid());
+        packet.setFrom(account.getJid());
+        packet.setType(MessagePacket.TYPE_NORMAL);
+        final Element x = packet.addChild("x", Namespace.MUC_USER);
+        x.addChild("decline").setAttribute("to", invitation.inviter.asBareJid().toString());
+        sendMessagePacket(account, packet);
+        mNotificationService.cancelMucInvitation(invitation.room);
+    }
+
     public List<PendingRosterExchange> drainPendingRosterExchanges() {
         final List<PendingRosterExchange> pending = new ArrayList<>(mPendingRosterExchanges);
         mPendingRosterExchanges.clear();
@@ -4577,6 +4720,7 @@ public class XmppConnectionService extends Service {
                 && this.mOnCaptchaRequested.size() == 0
                 && this.mOnMucCaptchaRequested.size() == 0
                 && this.mOnRosterExchangeRequested.size() == 0
+                && this.mOnMucInvitationRequested.size() == 0
                 && this.mOnMucRosterUpdate.size() == 0
                 && this.mOnUpdateBlocklist.size() == 0
                 && this.mOnShowErrorToasts.size() == 0
@@ -4688,18 +4832,10 @@ public class XmppConnectionService extends Service {
         });
     }
     public void joinMuc(Conversation conversation) {
-        joinMuc(conversation, null, false);
-    }
-
-    public void joinMuc(Conversation conversation, boolean followedInvite) {
-        joinMuc(conversation, null, followedInvite);
+        joinMuc(conversation, null);
     }
 
     private void joinMuc(Conversation conversation, final OnConferenceJoined onConferenceJoined) {
-        joinMuc(conversation, onConferenceJoined, false);
-    }
-
-    private void joinMuc(Conversation conversation, final OnConferenceJoined onConferenceJoined, final boolean followedInvite) {
         final Account account = conversation.getAccount();
         synchronized (account.pendingConferenceJoins) {
             account.pendingConferenceJoins.remove(conversation);
@@ -4766,21 +4902,8 @@ public class XmppConnectionService extends Service {
                         getMessageArchiveService().catchupMUC(conversation);
                     }
                     fetchConferenceMembers(conversation);  //todo: Нужно ли оно нам?
-                    if (mucOptions.isPrivateAndNonAnonymous()) {
-
-
-                        if (followedInvite) {
-                            final Bookmark bookmark = conversation.getBookmark();
-                            if (bookmark != null) {
-                                if (!bookmark.autojoin()) {
-                                    bookmark.setAutojoin(true);
-                                    createBookmark(account, bookmark);
-                                }
-                            } else {
-                                saveConversationAsBookmark(conversation, null);
-                            }
-                        }
-                    }
+                    // Accepting an invitation no longer creates an auto-join bookmark; the user
+                    // decides in the invitation dialog (see acceptMucInvitation).
                     synchronized (account.inProgressConferenceJoins) {
                         account.inProgressConferenceJoins.remove(conversation);
                         sendUnsentMessages(conversation);
@@ -7716,37 +7839,6 @@ public class XmppConnectionService extends Service {
         }
     }
 
-    public void showInvitationNotification(final Conversation conversation, final Contact contact, final LocalizedContent id) {
-        final String messageId = "MUC_INVITATION_" + id;
-        final Message message = new Message(
-                conversation,
-                Message.STATUS_RECEIVED,
-                Message.TYPE_PRIVATE,
-                messageId
-        );
-        String from;
-        if (contact == null) {
-            from = getString(R.string.a_user);
-        } else {
-            from = contact.getJid().asBareJid().toEscapedString();
-        }
-        String to = conversation.getJid().toString();
-        final String toDisplayName = conversation.getName().toString();
-        if (toDisplayName != null && toDisplayName.length() > 0) {
-            to = toDisplayName + " (" + to + ")";
-        }
-        message.setBody(String.format(getString(R.string.got_invitation_from), from, to));
-        message.setServerMsgId(messageId);
-        message.setTime(System.currentTimeMillis());
-        if (conversation instanceof Conversation) {
-            ((Conversation) conversation).add(message);
-            createMessageAsync(message);
-            message.markUnread();
-            updateConversationUi();
-        } else {
-            throw new IllegalStateException("Somehow the conversation in a message was a stub");
-        }
-    }
 
     public DownloadableFile getFileForCid(Cid cid) {
         return this.databaseBackend.getFileForCid(cid);
@@ -7871,6 +7963,34 @@ public class XmppConnectionService extends Service {
 
     public interface OnRosterExchangeRequested {
         void onRosterExchangeRequested(Account account, Jid from, RosterExchange exchange);
+    }
+
+    public interface OnMucInvitationRequested {
+        void onMucInvitationRequested(PendingMucInvitation invitation);
+    }
+
+    public static class PendingMucInvitation {
+        public final Account account;
+        public final Jid room;
+        public final String password;
+        public final Jid inviter;
+        public final String reason;
+        public final boolean direct;
+
+        PendingMucInvitation(
+                final Account account,
+                final Jid room,
+                final String password,
+                final Jid inviter,
+                final String reason,
+                final boolean direct) {
+            this.account = account;
+            this.room = room.asBareJid();
+            this.password = password;
+            this.inviter = inviter;
+            this.reason = reason;
+            this.direct = direct;
+        }
     }
 
     public interface OnNotesUpdated {

@@ -121,6 +121,7 @@ import eu.siacs.conversations.ui.util.IntroHelper;
 import eu.siacs.conversations.ui.util.PendingItem;
 import eu.siacs.conversations.ui.util.StyledAttributes;
 import eu.siacs.conversations.ui.util.UpdateHelper;
+import eu.siacs.conversations.ui.util.MucInvitationDialog;
 import eu.siacs.conversations.ui.util.RosterExchangeDialog;
 import eu.siacs.conversations.utils.ExceptionHelper;
 import eu.siacs.conversations.utils.MenuDoubleTabUtil;
@@ -140,7 +141,7 @@ import p32929.easypasscodelock.Utils.EasyLock;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 
-public class ConversationsActivity extends XmppActivity implements OnConversationSelected, OnConversationArchived, OnConversationsListItemUpdated, OnConversationRead, XmppConnectionService.OnAccountUpdate, XmppConnectionService.OnConversationUpdate, XmppConnectionService.OnRosterUpdate, OnUpdateBlocklist, XmppConnectionService.OnShowErrorToast, XmppConnectionService.OnAffiliationChanged, XmppConnectionService.OnRoomDestroy, XmppConnectionService.OnRosterExchangeRequested {
+public class ConversationsActivity extends XmppActivity implements OnConversationSelected, OnConversationArchived, OnConversationsListItemUpdated, OnConversationRead, XmppConnectionService.OnAccountUpdate, XmppConnectionService.OnConversationUpdate, XmppConnectionService.OnRosterUpdate, OnUpdateBlocklist, XmppConnectionService.OnShowErrorToast, XmppConnectionService.OnAffiliationChanged, XmppConnectionService.OnRoomDestroy, XmppConnectionService.OnRosterExchangeRequested, XmppConnectionService.OnMucInvitationRequested {
 
     public static final String ACTION_VIEW_CONVERSATION = "eu.siacs.conversations.VIEW";
     public static final String EXTRA_CONVERSATION = "conversationUuid";
@@ -231,6 +232,19 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
         RosterExchangeDialog.show(this, xmppConnectionService.getRosterExchangeManager(), account, exchange.getItems());
     }
 
+    @Override
+    public void onMucInvitationRequested(final XmppConnectionService.PendingMucInvitation invitation) {
+        MucInvitationDialog.show(this, xmppConnectionService, invitation);
+    }
+
+    private void showPendingMucInvitations() {
+        final List<XmppConnectionService.PendingMucInvitation> pending =
+                xmppConnectionService.drainPendingMucInvitations();
+        if (!pending.isEmpty()) {
+            MucInvitationDialog.showAll(this, xmppConnectionService, pending);
+        }
+    }
+
     private void showPendingRosterExchanges() {
         final List<XmppConnectionService.PendingRosterExchange> pending =
                 xmppConnectionService.drainPendingRosterExchanges();
@@ -267,6 +281,7 @@ public class ConversationsActivity extends XmppActivity implements OnConversatio
         }
 
         showPendingRosterExchanges();
+        showPendingMucInvitations();
 
         if (FirstStartTime == 0) {
             Log.d(Config.LOGTAG, "First start time: " + FirstStartTime + ", restarting App");

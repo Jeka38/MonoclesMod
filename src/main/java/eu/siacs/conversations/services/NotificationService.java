@@ -98,6 +98,7 @@ import eu.siacs.conversations.xmpp.jingle.Media;
 import eu.siacs.conversations.entities.MucOptions;
 import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xml.Element;
+import eu.siacs.conversations.xml.LocalizedContent;
 
 
 public class NotificationService {
@@ -141,6 +142,7 @@ public class NotificationService {
     public static final int SUBSCRIPTION_REQUEST_NOTIFICATION_ID = NOTIFICATION_ID_MULTIPLIER * 22;
     public static final int MUJI_NOTIFICATION_ID = NOTIFICATION_ID_MULTIPLIER * 24;
     public static final int ROSTER_EXCHANGE_NOTIFICATION_ID = NOTIFICATION_ID_MULTIPLIER * 26;
+    public static final int MUC_INVITATION_NOTIFICATION_ID = NOTIFICATION_ID_MULTIPLIER * 28;
     public static final String MUJI_CHANNEL_ID = "muji";
     private final XmppConnectionService mXmppConnectionService;
     private final LinkedHashMap<String, ArrayList<Message>> notifications = new LinkedHashMap<>();
@@ -2426,6 +2428,57 @@ public class NotificationService {
         builder.setPriority(NotificationCompat.PRIORITY_DEFAULT);
         builder.setContentIntent(createOpenConversationsIntent());
         notify(ROSTER_EXCHANGE_NOTIFICATION_ID, builder.build());
+    }
+
+    /**
+     * Notification for a conference invitation that arrived while no UI was listening. Tapping it
+     * opens the app, where the invitation dialog is shown.
+     */
+    public void notifyMucInvitation(
+            final Account account,
+            final Jid room,
+            final Jid inviter,
+            final LocalizedContent body) {
+        final NotificationCompat.Builder builder =
+                new NotificationCompat.Builder(mXmppConnectionService, MESSAGES_CHANNEL_ID + "_" + DEFAULT);
+        final String title = mXmppConnectionService.getString(R.string.muc_invitation_title);
+        final String from = inviter == null ? mXmppConnectionService.getString(R.string.a_user) : inviter.asBareJid().toEscapedString();
+        final String text = mXmppConnectionService.getString(
+                R.string.got_invitation_from, from, room.asBareJid().toEscapedString());
+        builder.setContentTitle(title);
+        builder.setContentText(text);
+        builder.setStyle(new NotificationCompat.BigTextStyle().bigText(text));
+        if (body != null && body.content != null && !body.content.trim().isEmpty()) {
+            builder.setSubText(body.content);
+        }
+        builder.setSmallIcon(R.drawable.ic_notification);
+        builder.setAutoCancel(true);
+        builder.setLocalOnly(true);
+        builder.setPriority(NotificationCompat.PRIORITY_DEFAULT);
+        final Intent intent = new Intent(mXmppConnectionService, ConversationsActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        builder.setContentIntent(PendingIntent.getActivity(
+                mXmppConnectionService,
+                172,
+                intent,
+                s()
+                        ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                        : PendingIntent.FLAG_UPDATE_CURRENT));
+        // One notification per room so a second invitation does not replace the first.
+        notify("muc_invitation_" + room.asBareJid().toEscapedString(), MUC_INVITATION_NOTIFICATION_ID, builder.build());
+    }
+
+    public void cancelMucInvitation(final Jid room) {
+        if (room == null) {
+            return;
+        }
+        final NotificationManagerCompat notificationManager =
+                NotificationManagerCompat.from(mXmppConnectionService);
+        try {
+            notificationManager.cancel("muc_invitation_" + room.asBareJid().toEscapedString(), MUC_INVITATION_NOTIFICATION_ID);
+        } catch (final RuntimeException e) {
+            Log.d(Config.LOGTAG, "unable to cancel invitation notification", e);
+        }
     }
 
     public void notifyMujiJoinFailed(final int textRes) {

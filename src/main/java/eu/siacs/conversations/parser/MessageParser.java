@@ -367,7 +367,7 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
                 if (room == null) {
                     return null;
                 }
-                return new Invite(room, password, false, from);
+                return new Invite(room, password, false, from, invite.findChildContent("reason"));
             }
         }
         final Element conference = message.findChild("x", "jabber:x:conference");
@@ -377,7 +377,13 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
             if (room == null) {
                 return null;
             }
-            return new Invite(room, conference.getAttribute("password"), true, from);
+            final LocalizedContent conferenceBody = LocalizedContent.get(message, "body");
+            return new Invite(
+                    room,
+                    conference.getAttribute("password"),
+                    true,
+                    from,
+                    conferenceBody == null ? null : conferenceBody.content);
         }
         return null;
     }
@@ -1855,12 +1861,14 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
         final String password;
         final boolean direct;
         final Jid inviter;
+        final String reason;
 
-        Invite(Jid jid, String password, boolean direct, Jid inviter) {
+        Invite(Jid jid, String password, boolean direct, Jid inviter, String reason) {
             this.jid = jid;
             this.password = password;
             this.direct = direct;
             this.inviter = inviter;
+            this.reason = reason;
         }
 
 
@@ -1881,25 +1889,19 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
             }
             if ((contact != null && contact.showInContactList())
                     || mXmppConnectionService.getBooleanPreference("accept_invites_from_strangers", R.bool.accept_invites_from_strangers)) {
-                final Conversation conversation =
-                        mXmppConnectionService.findOrCreateConversation(account, jid, true, false);
-                if (conversation.getMucOptions().online()) {
-                    Log.d(
-                            Config.LOGTAG,
-                            account.getJid().asBareJid()
-                                    + ": received invite to "
-                                    + jid
-                                    + " but muc is considered to be online");
-                    mXmppConnectionService.mucSelfPingAndRejoin(conversation);
-                } else {
-                    conversation.getMucOptions().setPassword(password);
-                    mXmppConnectionService.databaseBackend.updateConversation(conversation);
-                    mXmppConnectionService.joinMuc(
-                            conversation, contact != null && contact.showInContactList());
-                    mXmppConnectionService.updateConversationUi();
-                    if (body != null) {
-                        mXmppConnectionService.showInvitationNotification(conversation, contact, body);
-                    }
+                // Never join on the user's behalf: show a confirmation dialog that also offers to
+                // bookmark the room. Joining implicitly used to add auto-join bookmarks without
+                // consent. When the app is in the background the invitation is queued and the
+                // dialog appears as soon as the app is opened.
+                final boolean displayed =
+                        mXmppConnectionService.displayMucInvitation(
+                                account, jid, password, inviter, reason, direct);
+                if (!displayed) {
+                    // No UI is listening, so the dialog will appear the next time the app is
+                    // opened; a notification makes sure the user knows about it before then.
+                    mXmppConnectionService
+                            .getNotificationService()
+                            .notifyMucInvitation(account, jid, inviter, body);
                 }
                 return true;
             } else {

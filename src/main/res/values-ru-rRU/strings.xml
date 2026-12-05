@@ -481,6 +481,10 @@
     <string name="gif">GIF</string>
     <string name="go_online_to_delete">Вы должны активировать и/или быть в сети для учетной записи, которую хотите удалить с сервера.</string>
     <string name="got_invitation_from" formatted="false">%s пригласил вас в чат %s.</string>
+    <string name="muc_invitation_title">Приглашение в конференцию</string>
+    <string name="muc_invitation_decline">Отклонить</string>
+    <string name="muc_invitation_add_bookmark">Добавить в закладки</string>
+    <string name="muc_invitation_auto_join">Входить автоматически</string>
     <string name="gp_disable">Отключить</string>
     <string name="gp_long">Длинный</string>
     <string name="gp_medium">Средний</string>

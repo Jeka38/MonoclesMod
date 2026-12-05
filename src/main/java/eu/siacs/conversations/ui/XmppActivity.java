@@ -377,6 +377,9 @@ public abstract class XmppActivity extends ActionBarActivity {
         if (this instanceof XmppConnectionService.OnRosterExchangeRequested) {
             this.xmppConnectionService.setOnRosterExchangeRequestedListener((XmppConnectionService.OnRosterExchangeRequested) this);
         }
+        if (this instanceof XmppConnectionService.OnMucInvitationRequested) {
+            this.xmppConnectionService.setOnMucInvitationRequestedListener((XmppConnectionService.OnMucInvitationRequested) this);
+        }
         if (this instanceof XmppConnectionService.OnNotesUpdated) {
             this.xmppConnectionService.setOnNotesUpdatedListener((XmppConnectionService.OnNotesUpdated) this);
         }
@@ -415,6 +418,9 @@ public abstract class XmppActivity extends ActionBarActivity {
         }
         if (this instanceof XmppConnectionService.OnRosterExchangeRequested) {
             this.xmppConnectionService.removeOnRosterExchangeRequestedListener((XmppConnectionService.OnRosterExchangeRequested) this);
+        }
+        if (this instanceof XmppConnectionService.OnMucInvitationRequested) {
+            this.xmppConnectionService.removeOnMucInvitationRequestedListener((XmppConnectionService.OnMucInvitationRequested) this);
         }
         if (this instanceof XmppConnectionService.OnNotesUpdated) {
             this.xmppConnectionService.removeOnNotesUpdatedListener((XmppConnectionService.OnNotesUpdated) this);
