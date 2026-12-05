@@ -346,7 +346,6 @@ public class XmppConnection implements Runnable {
             this.changeStatus(Account.State.CONNECTING);
             final boolean useTor = mXmppConnectionService.useTorToConnect() || account.isOnion();
             final boolean useI2P = mXmppConnectionService.useI2PToConnect() || account.isI2P();
-            final boolean extended = mXmppConnectionService.showExtendedConnectionOptions();
             if (Config.XMPP_IP != null && Config.XMPP_Ports != null) {
                 Integer[] XMPP_Port = Config.XMPP_Ports;
                 Integer Port = XMPP_Port[new Random().nextInt(XMPP_Port.length)];
@@ -497,7 +496,15 @@ public class XmppConnection implements Runnable {
             } else {
                 final String domain = account.getServer();
                 final List<Resolver.Result> results = new ArrayList<>();
-                final boolean hardcoded = extended && !account.getHostname().isEmpty();
+                // A hostname entered by the user always wins over DNS discovery. The global
+                // "extended connection settings" preference only decides whether the fields are
+                // shown in the account editor; it must not change how an existing account
+                // connects, otherwise a manually configured host/port would be silently ignored.
+                // Older versions stored the pre-filled domain as a hard-coded hostname; treat that
+                // as "not overridden" so SRV discovery keeps working.
+                final boolean hardcoded = !account.getHostname().isEmpty()
+                        && (!account.getHostname().equalsIgnoreCase(domain)
+                                || account.getPort() != Resolver.DEFAULT_PORT_XMPP);
                 if (hardcoded) {
                     results.addAll(
                             Resolver.fromHardCoded(account.getHostname(), account.getPort()));

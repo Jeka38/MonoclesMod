@@ -344,7 +344,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 }
                 mAccount.setJid(jid);
                 mAccount.setPort(numericPort);
-                mAccount.setHostname(hostname);
+                mAccount.setHostname(normalizeHostname(hostname, jid, numericPort));
                 if (XmppConnection.errorMessage != null) {
                     binding.accountJidLayout.setError(XmppConnection.errorMessage);
                 } else {
@@ -370,7 +370,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 }
                 mAccount = new Account(jid.asBareJid(), password);
                 mAccount.setPort(numericPort);
-                mAccount.setHostname(hostname);
+                mAccount.setHostname(normalizeHostname(hostname, jid, numericPort));
                 mAccount.setKey(Account.KEY_PROXY65_HOST, proxyHost);
                 mAccount.setKey(
                         Account.KEY_PROXY65_PORT, proxyHost.isEmpty() ? "" : String.valueOf(numericProxyPort));
@@ -736,10 +736,40 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 this.mAccount.getColor(isDarkTheme()) != (previewColor == null ? 0 : previewColor.getColor()) ||
                 (isConnectionOptionsVisible() && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_HOST)).equals(this.binding.proxyHostname.getText().toString())) ||
                 (isConnectionOptionsVisible() && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_PORT)).equals(this.binding.proxyPort.getText().toString())) ||
-                (isConnectionOptionsVisible() && !Strings.nullToEmpty(this.mAccount.getHostname()).equals(this.binding.hostname.getText().toString())) ||
+                (isConnectionOptionsVisible() && !Strings.nullToEmpty(this.mAccount.getHostname()).equals(normalizeHostname(this.binding.hostname.getText().toString(), this.mAccount.getJid(), parseIntOr(this.binding.port.getText().toString(), this.mAccount.getPort())))) ||
                 (isConnectionOptionsVisible() && !String.valueOf(this.mAccount.getPort()).equals(this.binding.port.getText().toString())) ||
                 !Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)).equals(this.binding.websocket.getText().toString()) ||
                 !Strings.nullToEmpty(this.mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL)).equals(this.binding.bosh.getText().toString());
+    }
+
+    /**
+     * The hostname field is pre-filled with the account's domain, so leaving it untouched has to
+     * mean "no override" rather than "connect to the domain on port 5222". Storing the domain as a
+     * hard-coded hostname would disable SRV discovery, which is exactly what used to break
+     * accounts once the field became always visible.
+     */
+    private static String normalizeHostname(
+            final String hostname, final Jid jid, final int port) {
+        if (hostname == null) {
+            return null;
+        }
+        final String trimmed = hostname.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (port == Resolver.DEFAULT_PORT_XMPP
+                && trimmed.equalsIgnoreCase(jid.getDomain().toEscapedString())) {
+            return null;
+        }
+        return trimmed;
+    }
+
+    private static int parseIntOr(final String value, final int fallback) {
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (final RuntimeException e) {
+            return fallback;
+        }
     }
 
     private boolean isConnectionOptionsVisible() {
