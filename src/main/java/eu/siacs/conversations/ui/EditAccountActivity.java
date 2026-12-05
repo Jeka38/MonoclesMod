@@ -51,6 +51,7 @@ import com.rarepebble.colorpicker.ColorPickerView;
 import org.openintents.openpgp.util.OpenPgpUtils;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -90,6 +91,7 @@ import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.OnKeyStatusUpdated;
 import eu.siacs.conversations.xmpp.OnUpdateBlocklist;
 import eu.siacs.conversations.xmpp.XmppConnection;
+import eu.siacs.conversations.xmpp.transport.WebSocketTransport;
 import eu.siacs.conversations.xmpp.XmppConnection.Features;
 import eu.siacs.conversations.xmpp.forms.Data;
 import eu.siacs.conversations.xmpp.pep.Avatar;
@@ -286,7 +288,19 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 hostname = null;
                 proxyHost = "";
             }
-
+            // The scheme is optional: a bare host gets wss://, an empty field means plain TCP.
+            final String webSocket = WebSocketTransport.normalize(
+                    mShowOptions
+                            ? CharMatcher.whitespace().removeFrom(binding.websocket.getText())
+                            : mAccount == null
+                                    ? null
+                                    : mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL));
+            if (webSocket != null && !isValidWebSocketUrl(webSocket)) {
+                binding.websocketLayout.setError(getString(R.string.not_valid_websocket_url));
+                binding.websocket.requestFocus();
+                removeErrorsOnAllBut(binding.websocketLayout);
+                return;
+            }
             if (jid.getLocal() == null) {
                 if (mUsernameMode) {
                     binding.accountJidLayout.setError(getString(R.string.invalid_username));
@@ -319,6 +333,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 mAccount.setKey(Account.KEY_PROXY65_HOST, proxyHost);
                 mAccount.setKey(
                         Account.KEY_PROXY65_PORT, proxyHost.isEmpty() ? "" : String.valueOf(numericProxyPort));
+                mAccount.setKey(WebSocketTransport.ACCOUNT_KEY_URL, Strings.nullToEmpty(webSocket));
                 if (!xmppConnectionService.updateAccount(mAccount)) {
                     ToastCompat.makeText(EditAccountActivity.this, R.string.unable_to_update_account, ToastCompat.LENGTH_SHORT).show();
                     return;
@@ -336,6 +351,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 mAccount.setKey(Account.KEY_PROXY65_HOST, proxyHost);
                 mAccount.setKey(
                         Account.KEY_PROXY65_PORT, proxyHost.isEmpty() ? "" : String.valueOf(numericProxyPort));
+                mAccount.setKey(WebSocketTransport.ACCOUNT_KEY_URL, Strings.nullToEmpty(webSocket));
                 mAccount.setOption(Account.OPTION_REGISTER, registerNewAccount);
                 xmppConnectionService.createAccount(mAccount);
             }
@@ -697,7 +713,8 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 this.mAccount.getColor(isDarkTheme()) != (previewColor == null ? 0 : previewColor.getColor()) ||
                 !String.valueOf(this.mAccount.getPort()).equals(this.binding.port.getText().toString()) ||
                 (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_HOST)).equals(this.binding.proxyHostname.getText().toString())) ||
-                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_PORT)).equals(this.binding.proxyPort.getText().toString()));
+                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_PORT)).equals(this.binding.proxyPort.getText().toString())) ||
+                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)).equals(this.binding.websocket.getText().toString()));
     }
 
     protected boolean jidEdited() {
@@ -1371,6 +1388,11 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                     .getEditableText()
                     .append(Strings.isNullOrEmpty(proxyPort) ? "7777" : proxyPort);
             this.binding.proxyNamePort.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
+            this.binding.websocket.setText("");
+            this.binding.websocket
+                    .getEditableText()
+                    .append(Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)));
+            this.binding.websocketLayout.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
 
         }
 
@@ -1648,7 +1670,32 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
         this.binding.yourStatus.setTextAppearance(this, R.style.TextAppearance_Conversations_Body1);
     }
 
+    /**
+     * Accepts an absolute ws:// or wss:// URL, e.g. {@code wss://example.org/xmpp-websocket}.
+     * Callers pass the result of {@link WebSocketTransport#normalize(String)}, so a bare host has
+     * already been given the wss:// scheme.
+     */
+    private static boolean isValidWebSocketUrl(final String url) {
+        if (url == null || url.isEmpty()) {
+            return true;
+        }
+        final String lower = url.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("ws://") && !lower.startsWith("wss://")) {
+            return false;
+        }
+        try {
+            final okhttp3.HttpUrl parsed = okhttp3.HttpUrl.parse(url);
+            return parsed != null && parsed.host() != null && !parsed.host().isEmpty();
+        } catch (final Exception e) {
+            return false;
+        }
+    }
+
     private void removeErrorsOnAllBut(TextInputLayout exception) {
+        if (this.binding.websocketLayout != exception) {
+            this.binding.websocketLayout.setErrorEnabled(false);
+            this.binding.websocketLayout.setError(null);
+        }
         if (this.binding.accountJidLayout != exception) {
             this.binding.accountJidLayout.setErrorEnabled(false);
             this.binding.accountJidLayout.setError(null);

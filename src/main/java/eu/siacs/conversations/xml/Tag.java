@@ -76,6 +76,10 @@ public class Tag {
         return (this.type == END) && (needle.equals(this.name));
     }
 
+    public boolean isEnd(final String name, final String namespace) {
+        return isEnd(name) && namespace != null && namespace.equals(this.getAttribute("xmlns"));
+    }
+
     public boolean isNo() {
         return (this.type == NO);
     }

@@ -16,6 +16,9 @@
     <string name="account_settings_proxy_hostname">Имя прокси-сервера</string>
     <string name="account_settings_jabber_id">Аккаунт</string>
     <string name="account_settings_port">Порт</string>
+    <string name="account_settings_websocket">WebSocket (необязательно)</string>
+    <string name="account_settings_websocket_hint">Оставьте пустым для обычного TCP. Можно без схемы: example.org:5283/ws — wss:// добавится автоматически.</string>
+    <string name="not_valid_websocket_url">Укажите корректный адрес WebSocket, например example.org:5283/ws</string>
     <string name="account_settings_proxy_port">Порт прокси</string>
     <string name="account_settings_priority_online">Online</string>
     <string name="account_settings_priority_away">Away</string>

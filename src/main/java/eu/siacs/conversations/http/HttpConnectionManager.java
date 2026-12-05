@@ -172,6 +172,20 @@ public class HttpConnectionManager extends AbstractConnectionManager {
         return buildHttpClient(url, account, 30, interactive);
     }
 
+    /**
+     * Client for an XMPP-over-WebSocket connection. Read timeout is disabled because an idle XMPP
+     * stream can legitimately stay silent; keep-alive pings are handled by the protocol layer.
+     */
+    public OkHttpClient buildWebSocketClient(final Account account) {
+        final OkHttpClient.Builder builder = newBuilder(
+                mXmppConnectionService.useTorToConnect() || account.isOnion(),
+                mXmppConnectionService.useI2PToConnect() || account.isI2P());
+        builder.readTimeout(0, TimeUnit.SECONDS);
+        builder.pingInterval(0, TimeUnit.SECONDS);
+        setupTrustManager(builder, true);
+        return builder.build();
+    }
+
     public OkHttpClient buildHttpClient(final HttpUrl url, final Account account, int readTimeout, boolean interactive) {
         final String slotHostname = url.host();
         final boolean onionSlot = slotHostname.endsWith(".onion");

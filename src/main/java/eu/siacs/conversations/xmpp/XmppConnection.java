@@ -117,6 +117,9 @@ import eu.siacs.conversations.xmpp.stanzas.streammgmt.AckPacket;
 import eu.siacs.conversations.xmpp.stanzas.streammgmt.EnablePacket;
 import eu.siacs.conversations.xmpp.stanzas.streammgmt.RequestPacket;
 import eu.siacs.conversations.xmpp.stanzas.streammgmt.ResumePacket;
+import eu.siacs.conversations.xmpp.transport.SocketTransport;
+import eu.siacs.conversations.xmpp.transport.WebSocketTransport;
+import eu.siacs.conversations.xmpp.transport.XmppTransport;
 import okhttp3.HttpUrl;
 
 public class XmppConnection implements Runnable {
@@ -176,6 +179,7 @@ public class XmppConnection implements Runnable {
             new HashSet<>();
     private final XmppConnectionService mXmppConnectionService;
     private Socket socket;
+    private XmppTransport transport;
     private XmlReader tagReader;
     private TagWriter tagWriter = new TagWriter();
     private boolean shouldAuthenticate = true;
@@ -431,6 +435,27 @@ public class XmppConnection implements Runnable {
                 } catch (Exception e) {
                     throw new IOException(e.getMessage());
                 }
+            } else if (WebSocketTransport.isWebSocketUrl(account)) {
+                final WebSocketTransport webSocket = new WebSocketTransport(
+                        WebSocketTransport.urlFor(account),
+                        mXmppConnectionService.getHttpConnectionManager().buildWebSocketClient(account));
+                this.transport = webSocket;
+                Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                        + ": connecting via " + webSocket.describe());
+                try {
+                    webSocket.connect();
+                    if (!startXmpp(webSocket)) {
+                        throw new StateChangingException(Account.State.STREAM_OPENING_ERROR);
+                    }
+                } catch (final InterruptedException e) {
+                    Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                            + ": thread was interrupted before beginning stream");
+                    return;
+                } catch (final StateChangingException e) {
+                    throw e;
+                } catch (final Exception e) {
+                    throw new IOException("webSocket connection failed", e);
+                }
             } else {
                 final String domain = account.getServer();
                 final List<Resolver.Result> results = new ArrayList<>();
@@ -603,24 +628,34 @@ public class XmppConnection implements Runnable {
      * @return true if server returns with valid xmpp, false otherwise
      */
     private boolean startXmpp(final Socket socket) throws Exception {
+        return startXmpp(new SocketTransport(socket));
+    }
+
+    private boolean startXmpp(final XmppTransport transport) throws Exception {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException();
         }
-        this.socket = socket;
+        this.transport = transport;
+        this.socket = transport instanceof SocketTransport socketTransport
+                ? socketTransport.getSocket()
+                : null;
         tagReader = new XmlReader();
         if (tagWriter != null) {
             tagWriter.forceClose();
         }
         tagWriter = new TagWriter();
-        tagWriter.setOutputStream(socket.getOutputStream());
-        tagReader.setInputStream(socket.getInputStream());
+        tagWriter.setOutputStream(transport.getOutputStream());
+        tagReader.setInputStream(transport.getInputStream());
         tagWriter.beginDocument();
         final boolean quickStart;
-        if (socket instanceof SSLSocket sslSocket) {
+        final SSLSocket sslSocket = sslSocketOrNull(this.socket);
+        if (sslSocket != null) {
             SSLSockets.log(account, sslSocket);
             quickStart = establishStream(SSLSockets.version(sslSocket));
         } else {
-            quickStart = establishStream(SSLSockets.Version.NONE);
+            // A plain socket has no TLS yet; a framed transport is always TLS (wss://).
+            quickStart = establishStream(
+                    transport.isFramed() ? SSLSockets.Version.TLS_1_2 : SSLSockets.Version.NONE);
         }
         final Tag tag = tagReader.readTag();
         if (Thread.currentThread().isInterrupted()) {
@@ -629,10 +664,13 @@ public class XmppConnection implements Runnable {
         if (tag == null) {
             return false;
         }
-        final boolean success = tag.isStart("stream", Namespace.STREAMS);
+        final boolean success = tag.isStart("stream", Namespace.STREAMS)
+                || tag.isStart("open", WebSocketTransport.FRAMING_NAMESPACE);
         if (success) {
             final var from = tag.getAttribute("from");
-            if (from == null || !from.equals(account.getServer())) {
+            // 'from' is optional in a raw stream reply but RFC 7395 requires it on <open/>.
+            final boolean framed = transport.isFramed();
+            if (from == null ? framed : !from.equals(account.getServer())) {
                 throw new StateChangingException(Account.State.HOST_UNKNOWN);
             }
         }
@@ -685,10 +723,13 @@ public class XmppConnection implements Runnable {
         final CountDownLatch streamCountDownLatch = new CountDownLatch(1);
         this.mStreamCountDownLatch = streamCountDownLatch;
         Tag nextTag = tagReader.readTag();
-        while (nextTag != null && !nextTag.isEnd("stream")) {
+        // RFC 7395 ends the stream with </close> instead of </stream:stream>.
+        while (nextTag != null
+                && !nextTag.isEnd("stream")
+                && !nextTag.isEnd("close", WebSocketTransport.FRAMING_NAMESPACE)) {
             if (nextTag.isStart("error")) {
                 processStreamError(nextTag);
-            } else if (nextTag.isStart("features", Namespace.STREAMS)) {
+            } else if (isStreamFeatures(nextTag)) {
                 processStreamFeatures(nextTag);
             } else if (nextTag.isStart("proceed", Namespace.TLS)) {
                 switchOverToTls();
@@ -806,7 +847,9 @@ public class XmppConnection implements Runnable {
             }
             nextTag = tagReader.readTag();
         }
-        if (nextTag != null && nextTag.isEnd("stream")) {
+        if (nextTag != null
+                && (nextTag.isEnd("stream")
+                        || nextTag.isEnd("close", WebSocketTransport.FRAMING_NAMESPACE))) {
             streamCountDownLatch.countDown();
         }
     }
@@ -999,9 +1042,12 @@ public class XmppConnection implements Runnable {
         this.quickStartInProgress = false;
         if (version == SaslMechanism.Version.SASL) {
             tagReader.reset();
+            // A framed transport is already inside <open/>; the server restarts with a new <open/>.
             sendStartStream(false, true);
             final Tag tag = tagReader.readTag();
-            if (tag != null && tag.isStart("stream", Namespace.STREAMS)) {
+            if (tag != null
+                    && (tag.isStart("stream", Namespace.STREAMS)
+                            || tag.isStart("open", WebSocketTransport.FRAMING_NAMESPACE))) {
                 processStream();
                 return true;
             } else {
@@ -1046,7 +1092,7 @@ public class XmppConnection implements Runnable {
 
     private void processNopStreamFeatures() throws IOException {
         final Tag tag = tagReader.readTag();
-        if (tag != null && tag.isStart("features", Namespace.STREAMS)) {
+        if (tag != null && isStreamFeatures(tag)) {
             this.streamFeatures = tagReader.readElement(tag);
             Log.d(
                     Config.LOGTAG,
@@ -1477,13 +1523,29 @@ public class XmppConnection implements Runnable {
         }
         features.encryptionEnabled = true;
         final Tag tag = tagReader.readTag();
-        if (tag != null && tag.isStart("stream", Namespace.STREAMS)) {
+        if (tag != null
+                && (tag.isStart("stream", Namespace.STREAMS)
+                        || tag.isStart("open", WebSocketTransport.FRAMING_NAMESPACE))) {
             SSLSockets.log(account, sslSocket);
             processStream();
         } else {
             throw new StateChangingException(Account.State.STREAM_OPENING_ERROR);
         }
         sslSocket.close();
+    }
+
+    /**
+     * True for a {@code stream:features} start tag.
+     *
+     * Servers usually send {@code <stream:features xmlns:stream='…'>}, i.e. the stream namespace is
+     * bound to a prefix and there is no default namespace. The reader stores the default namespace
+     * in {@code xmlns} and leaves prefixed declarations out, so the name has to be matched as well.
+     */
+    private static boolean isStreamFeatures(final Tag tag) {
+        return tag.isStart("features", Namespace.STREAMS)
+                || tag.isStart("stream:features")
+                || (tag.isStart("features")
+                        && Namespace.STREAMS.equals(tag.getAttribute("xmlns:stream")));
     }
 
     private X509Certificate[] certificates(final SSLSession session) throws SSLPeerUnverifiedException {
@@ -2573,6 +2635,10 @@ public class XmppConnection implements Runnable {
     }
 
     private void sendStartStream(final boolean from, final boolean flush) throws IOException {
+        if (transport != null && transport.isFramed()) {
+            sendFramedOpen(from, flush);
+            return;
+        }
         final Tag stream = Tag.start("stream:stream");
         stream.setAttribute("to", account.getServer());
         if (from) {
@@ -2583,6 +2649,24 @@ public class XmppConnection implements Runnable {
         stream.setAttribute("xmlns", Namespace.JABBER_CLIENT);
         stream.setAttribute("xmlns:stream", Namespace.STREAMS);
         tagWriter.writeTag(stream, flush);
+    }
+
+    /**
+     * RFC 7395 §3.4: the stream is opened with an {@code <open/>} element instead of an unclosed
+     * {@code <stream:stream>}; it is also a complete element, so it can be sent as one frame.
+     */
+    private void sendFramedOpen(final boolean from, final boolean flush) throws IOException {
+        final Element open = new Element("open", WebSocketTransport.FRAMING_NAMESPACE);
+        open.setAttribute("to", account.getServer());
+        if (from) {
+            open.setAttribute("from", account.getJid().asBareJid().toEscapedString());
+        }
+        open.setAttribute("version", "1.0");
+        open.setAttribute("xml:lang", LocalizedContent.STREAM_LANGUAGE);
+        tagWriter.writeElement(open);
+        if (flush && transport != null) {
+            transport.flush();
+        }
     }
 
     private String createNewResource() {
@@ -2735,6 +2819,7 @@ public class XmppConnection implements Runnable {
 
     private void forceCloseSocket() {
         FileBackend.close(this.socket);
+        FileBackend.close(this.transport);
         FileBackend.close(this.tagReader);
     }
 
@@ -2761,7 +2846,12 @@ public class XmppConnection implements Runnable {
                 try {
                     currentTagWriter.await(1, TimeUnit.SECONDS);
                     Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": closing stream");
-                    currentTagWriter.writeTag(Tag.end("stream:stream"));
+                    final XmppTransport currentTransport = this.transport;
+                    if (currentTransport != null && currentTransport.isFramed()) {
+                        currentTransport.closeStream();
+                    } else {
+                        currentTagWriter.writeTag(Tag.end("stream:stream"));
+                    }
                     if (streamCountDownLatch != null) {
                         if (streamCountDownLatch.await(1, TimeUnit.SECONDS)) {
                             Log.d(
