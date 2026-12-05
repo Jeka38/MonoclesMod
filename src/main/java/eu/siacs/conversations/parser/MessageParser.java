@@ -455,19 +455,17 @@ public class MessageParser extends AbstractParser implements OnMessagePacketRece
         } else if (Config.MESSAGE_DISPLAYED_SYNCHRONIZATION
                 && Namespace.MDS_DISPLAYED.equals(node)) {
             if (!account.getJid().asBareJid().equals(from)) {
-                Log.d(Config.LOGTAG, account.getJid().asBareJid()
-                        + ": ignoring mds notification from " + from);
+                mXmppConnectionService.logMds(account.getJid().asBareJid()
+                        + ": ignoring notification from " + from);
                 return;
             }
-            Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": mds notification received");
+            mXmppConnectionService.logMds(account.getJid().asBareJid()
+                    + ": push notification received");
             final Element item = items.findChild("item");
             mXmppConnectionService.processMdsItem(account, item);
         } else {
-            Log.d(
-                    Config.LOGTAG,
-                    account.getJid().asBareJid()
-                            + " received pubsub notification for node="
-                            + node);
+            mXmppConnectionService.logMds(account.getJid().asBareJid()
+                    + " received pubsub notification for node=" + node);
         }
     }
 

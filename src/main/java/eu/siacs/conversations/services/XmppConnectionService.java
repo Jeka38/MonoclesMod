@@ -482,15 +482,17 @@ public class XmppConnectionService extends Service {
      * displayed state must also be pullable on demand.
      */
     public void requestMdsRefresh(final Account account) {
-        if (account == null || Config.MESSAGE_DISPLAYED_SYNCHRONIZATION == false) {
+        if (account == null || !Config.MESSAGE_DISPLAYED_SYNCHRONIZATION) {
             return;
         }
         final XmppConnection connection = account.getXmppConnection();
-        if (account.getStatus() != Account.State.ONLINE
-                || connection == null
-                || !connection.getFeatures().mds()) {
+        if (account.getStatus() != Account.State.ONLINE || connection == null) {
             return;
         }
+        // Deliberately not gated on getFeatures().mds(): that requires the server to advertise
+        // pubsub#publish-options *and* pubsub#config-node-max. Servers that can read the node but
+        // omit either feature used to never be asked at all, so a chat read elsewhere stayed
+        // unread here. A node that does not exist simply answers item-not-found.
         final String key = account.getUuid();
         final long now = SystemClock.elapsedRealtime();
         synchronized (lastMdsFetch) {
@@ -559,11 +561,7 @@ public class XmppConnectionService extends Service {
             sendPresence(account);
             // MDS must be read after initial presence: PEP notifications are only delivered to
             // resources the server considers interested (and some servers reject an early lookup).
-            if (connection != null && connection.getFeatures().mds()) {
-                fetchMessageDisplayedSynchronization(account);
-            } else {
-                Log.d(Config.LOGTAG,account.getJid()+": server has no support for mds");
-            }
+            requestMdsRefresh(account);
             final boolean flexible = account.getXmppConnection().getFeatures().flexibleOfflineMessageRetrieval();
             final boolean catchup = getMessageArchiveService().inCatchup(account);
             final boolean trackOfflineMessageRetrieval;
@@ -2849,15 +2847,22 @@ public class XmppConnectionService extends Service {
         });
     }
 
+    /** Logs an XEP-0490 diagnostic line. */
+    public void logMds(final String message) {
+        Log.d(Config.LOGTAG, "[MDS] " + message);
+    }
+
     public void fetchMessageDisplayedSynchronization(final Account account) {
-        Log.d(Config.LOGTAG, account.getJid() + ": retrieve mds");
+        logMds(account.getJid().asBareJid() + ": reading node "
+                + Namespace.MDS_DISPLAYED + " (mds feature="
+                + account.getXmppConnection().getFeatures().mds() + ")");
         final var retrieve = mIqGenerator.retrieveMds(account.getJid());
         sendIqPacket(
                 account,
                 retrieve,
                 (a, response) -> {
                     if (response.getType() != IqPacket.TYPE.RESULT) {
-                        Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                        logMds(account.getJid().asBareJid()
                                 + ": mds fetch failed: " + response.getType()
                                 + " " + response.getErrorCondition());
                         return;
@@ -2866,12 +2871,12 @@ public class XmppConnectionService extends Service {
                     final Element items = pubSub == null ? null : pubSub.findChild("items");
                     if (items == null
                             || !Namespace.MDS_DISPLAYED.equals(items.getAttribute("node"))) {
-                        Log.d(Config.LOGTAG, account.getJid().asBareJid()
+                        logMds(account.getJid().asBareJid()
                                 + ": mds fetch returned no usable items node");
                         return;
                     }
-                    Log.d(Config.LOGTAG, account.getJid().asBareJid()
-                            + ": mds fetch returned " + items.getChildren().size() + " item(s)");
+                    logMds(account.getJid().asBareJid()
+                            + ": mds node holds " + items.getChildren().size() + " item(s)");
                     for (final Element child : items.getChildren()) {
                         if ("item".equals(child.getName())) {
                             processMdsItem(account, child);
@@ -2885,7 +2890,7 @@ public class XmppConnectionService extends Service {
         final Jid jid =
                 item == null ? null : InvalidJid.getNullForInvalid(item.getAttributeAsJid("id"));
         if (jid == null) {
-            Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": mds item without a usable id");
+            logMds(account.getJid().asBareJid() + ": item without a usable id");
             return;
         }
         final Element displayed = item.findChild("displayed", Namespace.MDS_DISPLAYED);
@@ -2893,14 +2898,14 @@ public class XmppConnectionService extends Service {
                 displayed == null ? null : displayed.findChild("stanza-id", Namespace.STANZA_IDS);
         final String id = stanzaId == null ? null : stanzaId.getAttribute("id");
         if (id == null || id.isEmpty()) {
-            Log.d(Config.LOGTAG, account.getJid().asBareJid()
-                    + ": mds item for " + jid + " has no stanza-id");
+            logMds(account.getJid().asBareJid()
+                    + ": item for " + jid + " has no stanza-id");
             return;
         }
         final Conversation conversation = resolveMdsConversation(account, jid);
         if (conversation == null) {
-            Log.d(Config.LOGTAG, account.getJid().asBareJid()
-                    + ": mds item for " + jid + " matches no conversation");
+            logMds(account.getJid().asBareJid()
+                    + ": item for " + jid + " matches no conversation (deferred)");
             // The item may arrive before the conversation exists (first sync, restore window).
             // Keep the cursor so it is applied once the chat shows up.
             pendingMds.put(jid.asBareJid().toString(),
@@ -2914,12 +2919,12 @@ public class XmppConnectionService extends Service {
                 ? null
                 : InvalidJid.getNullForInvalid(stanzaId.getAttributeAsJid("by"));
         if (by != null && !isExpectedMdsIssuer(account, conversation, by.asBareJid())) {
-            Log.d(Config.LOGTAG, account.getJid().asBareJid()
-                    + ": ignoring mds item for " + jid + " with wrong issuer " + by);
+            logMds(account.getJid().asBareJid()
+                    + ": ignoring item for " + jid + " with wrong issuer " + by);
             return;
         }
-        Log.d(Config.LOGTAG, account.getJid().asBareJid()
-                + ": applying mds item for " + conversation.getJid() + " up to " + id);
+        logMds(account.getJid().asBareJid()
+                + ": applying item for " + conversation.getJid() + " up to " + id);
         conversation.setPersistedDisplayState(id);
         updateConversation(conversation);
         applyDisplayState(conversation);
@@ -2975,22 +2980,22 @@ public class XmppConnectionService extends Service {
             markReadUpTo(conversation, message);
             return;
         }
-        Log.d(Config.LOGTAG, conversation.getJid().asBareJid()
-                + ": mds anchor " + stanzaId + " not in memory, looking in database");
+        logMds(conversation.getJid().asBareJid()
+                + ": anchor " + stanzaId + " not in memory, looking in database");
         // The anchor may be older than the page currently in memory. The lookup is a database
         // read, so keep it off the stanza reader thread.
         mDatabaseReaderExecutor.execute(() -> {
             final Message archived = loadMessageWithServerMsgId(conversation, stanzaId);
             if (archived != null) {
-                Log.d(Config.LOGTAG, conversation.getJid().asBareJid()
-                        + ": mds anchor " + stanzaId + " found in database");
+                logMds(conversation.getJid().asBareJid()
+                        + ": anchor " + stanzaId + " found in database");
                 synchronized (mdsFetchRequested) {
                     mdsFetchRequested.remove(conversation.getUuid() + "/" + stanzaId);
                 }
                 markReadUpTo(conversation, archived);
             } else {
-                Log.d(Config.LOGTAG, conversation.getJid().asBareJid()
-                        + ": mds anchor " + stanzaId + " unknown, requesting history");
+                logMds(conversation.getJid().asBareJid()
+                        + ": anchor " + stanzaId + " unknown, requesting history");
                 // Not even archived locally; displayState stays for a later retry.
                 requestMessagesForDisplayState(conversation);
             }
@@ -3044,7 +3049,7 @@ public class XmppConnectionService extends Service {
                 clearDisplayStateRequest(conversation);
                 return;
             }
-            Log.d(Config.LOGTAG, account.getJid().asBareJid()
+            logMds(account.getJid().asBareJid()
                     + ": requesting mam to resolve mds state for " + conversation.getJid());
             if (conversation.hasPermanentCounterpart()) {
                 // A PM thread has no disco of its own; ask the parent room's archive but keep the
@@ -3059,7 +3064,7 @@ public class XmppConnectionService extends Service {
                 getMessageArchiveService().catchupMUC(conversation);
             }
         } else if (connection.getFeatures().mam()) {
-            Log.d(Config.LOGTAG, account.getJid().asBareJid()
+            logMds(account.getJid().asBareJid()
                     + ": requesting mam to resolve mds state for " + conversation.getJid());
             getMessageArchiveService().query(conversation);
         } else {
@@ -3116,8 +3121,8 @@ public class XmppConnectionService extends Service {
             return false;
         }
         if (displayState.equals(message.getServerMsgId())) {
-            Log.d(Config.LOGTAG, conversation.getJid().asBareJid()
-                    + ": mds anchor " + displayState + " arrived, marking read");
+            logMds(conversation.getJid().asBareJid()
+                    + ": anchor " + displayState + " arrived with the message, marking read");
             synchronized (mdsFetchRequested) {
                 mdsFetchRequested.remove(conversation.getUuid() + "/" + displayState);
             }
@@ -3131,15 +3136,16 @@ public class XmppConnectionService extends Service {
         final boolean isDismissNotification = isDismissNotification(message);
         final var uuid = message.getUuid();
         if (conversation.getAccount() != null) {
-            Log.d(
-                    Config.LOGTAG,
-                    conversation.getAccount().getJid().asBareJid()
-                            + ": mark "
-                            + conversation.getJid().asBareJid()
-                            + " as read up to "
-                            + uuid);
+            logMds(conversation.getAccount().getJid().asBareJid()
+                    + ": mark "
+                    + conversation.getJid().asBareJid()
+                    + " as read up to "
+                    + uuid
+                    + " (stanzaId=" + message.getServerMsgId() + ")");
         }
         markRead(conversation, uuid, isDismissNotification);
+        updateConversationUi();
+        updateUnreadCountBadge();
     }
 
     private static boolean isDismissNotification(final Message message) {

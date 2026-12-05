@@ -1775,6 +1775,9 @@ public class FileBackend {
 
     public void deleteHistoricAvatarPath() {
         delete(getHistoricAvatarPath());
+        // Remove the file logs written by earlier builds (MDS / Muji diagnostics).
+        delete(new File(mXmppConnectionService.getFilesDir(), "mds.log"));
+        delete(new File(mXmppConnectionService.getFilesDir(), "muji.log"));
     }
 
     private void delete(final File file) {
