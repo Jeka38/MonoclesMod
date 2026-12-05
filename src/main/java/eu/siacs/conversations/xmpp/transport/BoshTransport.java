@@ -203,9 +203,10 @@ public class BoshTransport implements XmppTransport {
         return true;
     }
 
+    /** Only an {@code https://} BOSH URL is TLS; plain {@code http://} is not secure. */
     @Override
     public boolean isImplicitlySecure() {
-        return true;
+        return url != null && url.toLowerCase(java.util.Locale.ROOT).startsWith("https://");
     }
 
     /**

@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import eu.siacs.conversations.xml.Namespace;
+
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -44,6 +46,10 @@ public class WebSocketTransport implements XmppTransport {
     private static final long HANDSHAKE_TIMEOUT_SECONDS = 30;
     private static final Pattern ATTRIBUTE =
             Pattern.compile("([A-Za-z_:][-A-Za-z0-9_:.]*)\\s*=\\s*(['\"])(.*?)\\2", Pattern.DOTALL);
+
+    /** A default (unprefixed) {@code xmlns} attribute on an element's start tag. */
+    private static final Pattern DEFAULT_NAMESPACE =
+            Pattern.compile("\\sxmlns\\s*=\\s*(['\"])");
 
     /** Default path a server exposes RFC 7395 on (Prosody mod_websocket, ejabberd, Snikket). */
     public static final String DEFAULT_PATH = "/xmpp-websocket";
@@ -112,6 +118,15 @@ public class WebSocketTransport implements XmppTransport {
     @Override
     public boolean isFramed() {
         return true;
+    }
+
+    /**
+     * Only {@code wss://} is TLS; a plain {@code ws://} endpoint is not secure and must not be
+     * treated as if STARTTLS had already happened.
+     */
+    @Override
+    public boolean isImplicitlySecure() {
+        return url != null && url.toLowerCase(java.util.Locale.ROOT).startsWith("wss://");
     }
 
     @Override
@@ -397,7 +412,45 @@ public class WebSocketTransport implements XmppTransport {
             if (element.equals("</stream:stream>")) {
                 return;
             }
-            send(element);
+            send(declareClientNamespace(element));
+        }
+
+        /**
+         * Every RFC 7395 frame is a standalone document, so a stanza cannot inherit the stream's
+         * {@code jabber:client} default namespace. The layers above only set namespaces on
+         * non-stanza elements (SASL, stream management, ...), so a missing default namespace on
+         * the root element always means "this is a stanza".
+         */
+        private String declareClientNamespace(final String element) {
+            final int end = rootTagEnd(element);
+            if (end < 0) {
+                return element;
+            }
+            final String rootTag = element.substring(0, end + 1);
+            if (DEFAULT_NAMESPACE.matcher(rootTag).find()) {
+                return element;
+            }
+            return element.substring(0, end)
+                    + " xmlns='" + Namespace.JABBER_CLIENT + "'"
+                    + element.substring(end);
+        }
+
+        /** Index of the {@code >} that closes the element's own start tag, or -1. */
+        private int rootTagEnd(final String element) {
+            char quote = 0;
+            for (int i = 0; i < element.length(); i++) {
+                final char c = element.charAt(i);
+                if (quote != 0) {
+                    if (c == quote) {
+                        quote = 0;
+                    }
+                } else if (c == '\'' || c == '"') {
+                    quote = c;
+                } else if (c == '>') {
+                    return i;
+                }
+            }
+            return -1;
         }
 
         /** Rewrites {@code <stream:stream ...>} into an RFC 7395 {@code <open/>} frame. */

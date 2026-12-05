@@ -447,8 +447,9 @@ public class XmppConnection implements Runnable {
                         + ": connecting via " + webSocket.describe());
                 try {
                     webSocket.connect();
-                    // wss:// is TLS by itself; there is no STARTTLS inside the stream.
-                    features.encryptionEnabled = true;
+                    // wss:// is TLS by itself and has no STARTTLS inside the stream; a plain
+                    // ws:// endpoint is not encrypted at all.
+                    features.encryptionEnabled = webSocket.isImplicitlySecure();
                     if (!startXmpp(webSocket)) {
                         throw new StateChangingException(Account.State.STREAM_OPENING_ERROR);
                     }
@@ -773,10 +774,18 @@ public class XmppConnection implements Runnable {
         if (nextTag == null) {
             nextTag = tagReader.readTag();
         }
-        // RFC 7395 ends the stream with </close> instead of </stream:stream>.
         while (nextTag != null
                 && !nextTag.isEnd("stream")
-                && !nextTag.isEnd("close", WebSocketTransport.FRAMING_NAMESPACE)) {
+                && !nextTag.isEnd("close")
+                && !nextTag.isStart("close", WebSocketTransport.FRAMING_NAMESPACE)) {
+            // <open/> and <close/> are empty elements, so XmlPullParser reports a START tag
+            // followed by a synthetic END tag of the same name. The START tag has already been
+            // consumed by startXmpp()/processSuccess(); swallow the END one here instead of
+            // treating it as an unknown element.
+            if (nextTag.isEnd("open") || nextTag.isEnd("close")) {
+                nextTag = tagReader.readTag();
+                continue;
+            }
             if (nextTag.isStart("error")) {
                 processStreamError(nextTag);
             } else if (nextTag.isStart("body", BoshTransport.NAMESPACE)) {
@@ -902,7 +911,8 @@ public class XmppConnection implements Runnable {
         }
         if (nextTag != null
                 && (nextTag.isEnd("stream")
-                        || nextTag.isEnd("close", WebSocketTransport.FRAMING_NAMESPACE))) {
+                        || nextTag.isEnd("close")
+                        || nextTag.isStart("close", WebSocketTransport.FRAMING_NAMESPACE))) {
             streamCountDownLatch.countDown();
         }
     }
@@ -1857,6 +1867,36 @@ public class XmppConnection implements Runnable {
         return inline != null && inline.hasChild("fast", Namespace.FAST);
     }
 
+    /**
+     * Priority the account was pinned to, adjusted for the current connection.
+     *
+     * Channel binding (SCRAM-*-PLUS) needs a TLS socket to extract keying material from. A
+     * WebSocket connection has no {@link SSLSocket} at all, so a previously pinned SCRAM-*-PLUS
+     * mechanism degrades to its plain variant and must not be reported as a downgrade attack.
+     */
+    private int pinnedPriority(final SaslMechanism selected) {
+        final int pinned = account.getPinnedMechanismPriority();
+        if (pinned <= 0 || sslSocketOrNull(this.socket) != null || selected instanceof ChannelBindingMechanism) {
+            return pinned;
+        }
+        final String name = Strings.nullToEmpty(account.getPinnedMechanismName());
+        if (!name.endsWith("-PLUS")) {
+            return pinned;
+        }
+        final SaslMechanism unbound = new SaslMechanism.Factory(account)
+                .of(name.substring(0, name.length() - "-PLUS".length()), ChannelBinding.NONE);
+        if (unbound == null || SaslMechanism.hashedToken(unbound)) {
+            return pinned;
+        }
+        Log.d(
+                Config.LOGTAG,
+                account.getJid().asBareJid()
+                        + ": channel binding unavailable on this transport; comparing "
+                        + name
+                        + " without it");
+        return unbound.getPriority();
+    }
+
     private void validate(final @Nullable SaslMechanism saslMechanism, Collection<String> mechanisms) throws StateChangingException {
         if (saslMechanism == null) {
             Log.d(
@@ -1869,7 +1909,7 @@ public class XmppConnection implements Runnable {
         if (SaslMechanism.hashedToken(saslMechanism)) {
             return;
         }
-        final int pinnedMechanism = account.getPinnedMechanismPriority();
+        final int pinnedMechanism = pinnedPriority(saslMechanism);
         if (pinnedMechanism > saslMechanism.getPriority()) {
             Log.e(
                     Config.LOGTAG,
@@ -2675,7 +2715,13 @@ public class XmppConnection implements Runnable {
         } else {
             quickStartMechanism = null;
         }
+        // SASL2 quick start writes <auth/> together with the stream opener. RFC 7395 and BOSH
+        // require their own opener handshake first, and a server may reject an early <auth/>, so
+        // quick start is only used on a plain (TLS) socket.
+        final boolean quickStartSupported =
+                transport == null || !transport.isFramed();
         if (secureConnection
+                && quickStartSupported
                 && Config.QUICKSTART_ENABLED
                 && quickStartMechanism != null
                 && account.isOptionSet(Account.OPTION_QUICKSTART_AVAILABLE)) {

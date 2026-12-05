@@ -442,6 +442,10 @@ public class Account extends AbstractEntity implements AvatarService.Avatarable 
         }
     }
 
+    public String getPinnedMechanismName() {
+        return this.pinnedMechanism;
+    }
+
     private SaslMechanism getPinnedMechanism() {
         final String mechanism = Strings.nullToEmpty(this.pinnedMechanism);
         final ChannelBinding channelBinding = ChannelBinding.get(this.pinnedChannelBinding);

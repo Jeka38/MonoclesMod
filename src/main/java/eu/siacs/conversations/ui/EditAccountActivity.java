@@ -290,12 +290,10 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 proxyHost = "";
             }
             // The scheme is optional: a bare host gets wss://, an empty field means plain TCP.
+            // These two fields are always visible (they are not part of the hostname/port block),
+            // so read them unconditionally.
             final String webSocket = WebSocketTransport.normalize(
-                    mShowOptions
-                            ? CharMatcher.whitespace().removeFrom(binding.websocket.getText())
-                            : mAccount == null
-                                    ? null
-                                    : mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL));
+                    CharMatcher.whitespace().removeFrom(binding.websocket.getText()));
             if (webSocket != null && !isValidWebSocketUrl(webSocket)) {
                 binding.websocketLayout.setError(getString(R.string.not_valid_websocket_url));
                 binding.websocket.requestFocus();
@@ -303,9 +301,7 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 return;
             }
             final String bosh = BoshTransport.normalize(
-                    mShowOptions
-                            ? CharMatcher.whitespace().removeFrom(binding.bosh.getText())
-                            : mAccount == null ? null : mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL));
+                    CharMatcher.whitespace().removeFrom(binding.bosh.getText()));
             if (bosh != null && !isValidBoshUrl(bosh)) {
                 binding.boshLayout.setError(getString(R.string.not_valid_bosh_url));
                 binding.bosh.requestFocus();
@@ -727,8 +723,8 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
                 !String.valueOf(this.mAccount.getPort()).equals(this.binding.port.getText().toString()) ||
                 (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_HOST)).equals(this.binding.proxyHostname.getText().toString())) ||
                 (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(Account.KEY_PROXY65_PORT)).equals(this.binding.proxyPort.getText().toString())) ||
-                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)).equals(this.binding.websocket.getText().toString())) ||
-                (mShowOptions && !Strings.nullToEmpty(this.mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL)).equals(this.binding.bosh.getText().toString()));
+                !Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)).equals(this.binding.websocket.getText().toString()) ||
+                !Strings.nullToEmpty(this.mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL)).equals(this.binding.bosh.getText().toString());
     }
 
     protected boolean jidEdited() {
@@ -1406,12 +1402,12 @@ public class EditAccountActivity extends OmemoActivity implements OnAccountUpdat
             this.binding.websocket
                     .getEditableText()
                     .append(Strings.nullToEmpty(this.mAccount.getKey(WebSocketTransport.ACCOUNT_KEY_URL)));
-            this.binding.websocketLayout.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
+            this.binding.websocketLayout.setVisibility(View.VISIBLE);
             this.binding.bosh.setText("");
             this.binding.bosh
                     .getEditableText()
                     .append(Strings.nullToEmpty(this.mAccount.getKey(BoshTransport.ACCOUNT_KEY_URL)));
-            this.binding.boshLayout.setVisibility(mShowOptions ? View.VISIBLE : View.GONE);
+            this.binding.boshLayout.setVisibility(View.VISIBLE);
 
         }
 
